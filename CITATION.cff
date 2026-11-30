@@ -1,0 +1,12 @@
+cff-version: 1.2.0
+message: "If you use BufferMaker in your work, please cite it as below."
+title: "BufferMaker: offline bench companion for buffers, stock solutions and NMR sample preparation"
+type: software
+authors:
+  - alias: BridgEnzo
+repository-code: "https://github.com/BridgEnzo/BufferMaker"
+url: "https://bridgenzo.github.io/BufferMaker/"
+license: GPL-3.0-or-later
+version: 1.0.0
+date-released: 2026-11-30
+keywords: [buffer, laboratory, NMR, metabolomics, shelf life, PWA]

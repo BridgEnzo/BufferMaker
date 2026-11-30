@@ -1,7 +1,7 @@
 {
-  "name": "RMN Bench — Paillasse & cahier de labo",
-  "short_name": "RMN Bench",
-  "description": "Préparation de tubes RMN, gestion d'échantillons de vigne et cahier de laboratoire.",
+  "name": "BufferMaker — tampons, pesées & cahier de labo",
+  "short_name": "BufferMaker",
+  "description": "Pesées à partir d'une base de produits, préparation de tampons, durée de vie des solutions, tubes RMN et cahier de laboratoire — hors ligne.",
   "id": "./",
   "start_url": "./",
   "scope": "./",
@@ -12,8 +12,8 @@
   "lang": "fr",
   "categories": ["productivity", "education", "utilities"],
   "icons": [
-    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
-    { "src": "icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "assets/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }
