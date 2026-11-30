@@ -1,0 +1,14 @@
+{
+  "name": "buffermaker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Offline bench companion: weighable-product database, buffer preparation, solution shelf life, NMR tubes and lab notebook.",
+  "license": "GPL-3.0-or-later",
+  "repository": { "type": "git", "url": "https://github.com/BridgEnzo/BufferMaker.git" },
+  "homepage": "https://bridgenzo.github.io/BufferMaker/",
+  "engines": { "node": ">=18" },
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "check": "node --check js/app.js && node --check js/chem.js && node --check js/products.js && node --check sw.js"
+  }
+}
