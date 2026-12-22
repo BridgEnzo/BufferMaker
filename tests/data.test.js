@@ -1,4 +1,4 @@
-// Intégrité de la base de produits. Copyright (C) 2026 BridgEnzo — GPL-3.0-or-later.
+// Intégrité de la base de produits. Copyright (C) 2026 BridgEnzo — AGPL-3.0-or-later.
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');

@@ -2,8 +2,8 @@
 <html lang="fr">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<meta name="theme-color" content="#f2f1ee">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<meta name="theme-color" content="#f3f7f6">
 <meta name="description" content="BufferMaker — application de paillasse hors ligne : pesées à partir d'une base de produits, tampons, durée de vie des solutions, tubes RMN et cahier de laboratoire.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" sizes="192x192" href="assets/icons/icon-192.png">
@@ -13,110 +13,28 @@
 <meta name="apple-mobile-web-app-title" content="BufferMaker">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <title>BufferMaker</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" media="print" onload="this.media='all'">
-<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/app.css?v=3.0.0">
 </head>
 <body>
 
-<header class="topbar">
-  <div class="brand-wrap">
-    <span class="brand-mark">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M9 3h6M10 3v14.5a2 2 0 1 0 4 0V3"/><path d="M10 12h4" opacity=".55"/></svg>
-    </span>
-    <div><span class="brand">BufferMaker</span><span class="brand-sub" id="brand-sub">PAILLASSE</span></div>
-  </div>
-  <span class="pill-badge" id="top-counter">0 tube</span>
-</header>
+<div id="save-alert" class="alert" role="alert">Vos dernières actions ne sont pas enregistrées : stockage plein ou bloqué. Exportez une sauvegarde maintenant (Réglages).</div>
+<!-- ==================== PAILLASSE (accueil) ==================== -->
+<main>
+<div id="v-home" class="view"></div>
 
-<!-- ==================== 1. TUBE RMN ==================== -->
-<div id="v-tube" class="view active">
-  <div class="card">
-    <span class="eyebrow">Échantillon actif</span>
-    <select class="select-clean" id="tube-sample-select" onchange="selectSampleFromTube(this.value)"></select>
-    <div class="meta-row">
-      <div id="asb-tags"></div>
-      <span class="remain">Reste <strong id="asb-vol-ml">0.0 mL</strong></span>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="visual-hero">
-      <div class="hero-figure">
-        <svg class="tube-svg" width="60" height="160" viewBox="0 0 36 96">
-          <defs>
-            <linearGradient id="gGlass" x1="0" x2="1">
-              <stop offset="0" stop-color="#ffffff" stop-opacity=".95"/>
-              <stop offset=".45" stop-color="#f3f5f7" stop-opacity=".55"/>
-              <stop offset="1" stop-color="#dfe3e8" stop-opacity=".95"/>
-            </linearGradient>
-            <linearGradient id="gMust" x1="0" x2="1">
-              <stop offset="0" stop-color="#7c1638"/><stop offset=".35" stop-color="#b42d59"/><stop offset="1" stop-color="#6e1231"/>
-            </linearGradient>
-            <linearGradient id="gBuf" x1="0" x2="1">
-              <stop offset="0" stop-color="#5333bd"/><stop offset=".35" stop-color="#8669ea"/><stop offset="1" stop-color="#4a2ca9"/>
-            </linearGradient>
-            <linearGradient id="gD2o" x1="0" x2="1">
-              <stop offset="0" stop-color="#086a7c"/><stop offset=".35" stop-color="#1aa0b8"/><stop offset="1" stop-color="#065c6b"/>
-            </linearGradient>
-            <linearGradient id="gCap" x1="0" x2="1">
-              <stop offset="0" stop-color="#2a2c31"/><stop offset=".4" stop-color="#5a5e67"/><stop offset="1" stop-color="#1b1c20"/>
-            </linearGradient>
-            <clipPath id="tubeClip"><path d="M13.7 8 L13.7 86 A4.3 4.3 0 0 0 22.3 86 L22.3 8 Z"/></clipPath>
-          </defs>
-          <!-- graduations -->
-          <g font-family="JetBrains Mono, monospace" font-size="3.1" font-weight="600" fill="#8a8c93" text-anchor="start">
-            <g stroke="#b5b2aa" stroke-width=".45">
-              <line x1="24.2" y1="14" x2="27" y2="14"/><line x1="24.2" y1="26" x2="25.6" y2="26"/>
-              <line x1="24.2" y1="38" x2="27" y2="38"/><line x1="24.2" y1="50" x2="25.6" y2="50"/>
-              <line x1="24.2" y1="62" x2="27" y2="62"/><line x1="24.2" y1="74" x2="25.6" y2="74"/>
-            </g>
-            <text x="27.8" y="15.1" id="tube-grad-1">600</text><text x="27.8" y="39.1" id="tube-grad-2">400</text><text x="27.8" y="63.1" id="tube-grad-3">200</text>
-          </g>
-          <!-- capuchon -->
-          <rect x="10.5" y="1" width="15" height="7.6" rx="1.8" fill="url(#gCap)"/>
-          <rect x="10.5" y="6.4" width="15" height="1.2" fill="#000" opacity=".28"/>
-          <rect x="12" y="2" width="1.4" height="4.2" rx=".7" fill="#fff" opacity=".22"/>
-          <!-- verre (fond) -->
-          <path d="M13 8 L13 86 A5 5 0 0 0 23 86 L23 8 Z" fill="url(#gGlass)"/>
-          <!-- liquides -->
-          <g clip-path="url(#tubeClip)" class="liquid">
-            <rect id="tube-svg-bottom" x="13" y="85.9" width="10" height="6" fill="url(#gD2o)"/>
-            <rect id="tube-svg-d2o" x="13" y="77" width="10" height="9" fill="url(#gD2o)"/>
-            <rect id="tube-svg-buf" x="13" y="62" width="10" height="15" fill="url(#gBuf)"/>
-            <rect id="tube-svg-must" x="13" y="14" width="10" height="48" fill="url(#gMust)"/>
-            <!-- ménisque concave -->
-            <path d="M13 12.7 Q18 15.7 23 12.7 L23 14.4 L13 14.4 Z" fill="url(#gMust)"/>
-            <path d="M13.7 13.1 Q18 15.6 22.3 13.1" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width=".5"/>
-          </g>
-          <!-- contour + reflets -->
-          <path d="M13 8 L13 86 A5 5 0 0 0 23 86 L23 8" fill="none" stroke="#8f949c" stroke-width=".8"/>
-          <rect x="14.5" y="9.5" width="1.5" height="76" rx=".75" fill="#fff" opacity=".6"/>
-          <rect x="20.9" y="11" width=".55" height="72" rx=".3" fill="#fff" opacity=".35"/>
-          <ellipse cx="18" cy="8.2" rx="5" ry=".7" fill="none" stroke="#8f949c" stroke-width=".5"/>
-        </svg>
-      </div>
-      <div class="hero-stats">
-        <div class="stat-tile"><span class="stat-lbl"><i style="background:var(--ink)"></i>Tube RMN</span><span class="stat-val" id="hero-vol">600 µL</span></div>
-        <div class="stat-tile"><span class="stat-lbl"><i style="background:var(--must)"></i>Échantillon</span><span class="stat-val" id="hero-must" style="color:var(--must)">420 µL</span></div>
-        <div class="stat-tile"><span class="stat-lbl"><i style="background:var(--buf)"></i><span id="hero-buf-lbl">Phosphate</span></span><span class="stat-val" id="hero-buf" style="color:var(--buf)">150 mM</span></div>
-        <div class="stat-tile"><span class="stat-lbl"><i style="background:linear-gradient(90deg,var(--dss) 50%,var(--nan3) 50%)"></i><span id="hero-add-lbl">DSS · NaN₃</span></span><span class="stat-val" id="hero-add">1 · 1 mM</span></div>
-      </div>
-    </div>
-    <div class="legend">
-      <span><i class="dot" style="background:var(--must)"></i>Échantillon</span>
-      <span><i class="dot" style="background:var(--buf)"></i>Tampon</span>
-      <span><i class="dot" style="background:var(--d2o)"></i>D₂O</span>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-head">
-      <span class="card-title">Pipetage</span>
-      <button class="toggle-link" onclick="toggleBlock('tube-settings', this)">Ajuster ▾</button>
-    </div>
-
+<!-- ==================== TUBE RMN ==================== -->
+<div id="v-tube" class="view has-hero">
+  <section class="hero hero-tube">
+    <button class="back" onclick="back()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg><span></span></button>
+    <label class="pick"><span class="pick-name" id="tube-sample-name">Échantillon</span><select id="tube-sample-select" aria-label="Échantillon" onchange="selectSampleFromTube(this.value)"></select></label>
+    <div class="hero-sub"><span id="asb-tags"></span> <span class="remain">reste <b id="asb-vol-ml"></b></span></div>
+    <div class="stage" data-stage="tube"></div>
+    <div class="callouts" id="tube-callouts"></div>
+    <span id="top-counter" class="hero-foot"></span>
+  </section>
+  <section class="sheet">
+    <div class="card">
+    <div class="card-head"><h2 class="card-title">Pipetage</h2><button class="toggle-link" onclick="toggleBlock('tube-settings', this)">Régler ▾</button></div>
     <div id="tube-warn" class="alert"></div>
     <div id="tube-steps"></div>
 
@@ -131,7 +49,7 @@
         <div class="field"><label>D₂O tube (%)</label><input type="text" inputmode="decimal" id="tubeD2oPctIn" value="10" oninput="syncFromTube()"></div>
       </div>
       <div class="field" style="margin-bottom:10px;"><label>Volume du tube (µL)</label><input type="text" inputmode="decimal" id="tubeVolIn" list="tubevol-presets" value="600" onchange="setTubeVol(this.value)"></div>
-      <button class="btn-ghost wide" onclick="openMath('tube')">ƒ(x)&nbsp; Formules</button>
+      <button class="btn-ghost wide" onclick="openMath('tube')">Formules</button>
     </div>
 
     <div class="grid-2" style="margin-top:12px;">
@@ -139,106 +57,41 @@
       <div class="field"><label>pH mesuré (option)</label><input type="text" inputmode="decimal" id="tube-ph" placeholder="—"></div>
     </div>
     <div class="field" style="margin-top:8px;"><label>Remarque → cahier (option)</label><input type="text" class="txt" id="tube-note" placeholder="ex. léger trouble, recentrifugé"></div>
-    <button class="btn-main" id="btn-tube-done" onclick="finishTube()">Valider ce tube RMN</button>
-  </div>
+    <button class="btn-main go" onclick="guideTube()">Commencer le pipetage</button>
+    <button class="btn-text" id="btn-tube-done" onclick="finishTube()">Valider ce tube RMN</button>
+    </div>
+  </section>
 </div>
 
-<!-- ==================== 2. ÉCHANTILLONS ==================== -->
-<div id="v-samples" class="view">
-  <div class="card">
-    <div class="card-head" style="margin-bottom:0;">
-      <span class="card-title">Échantillons (<span id="stat-smp-count">0</span>) · <span id="stat-smp-vol">0 mL</span></span>
-      <button class="btn-ghost" onclick="toggleBlock('new-smp-box', this)">+ Nouveau</button>
-    </div>
+<!-- ==================== ÉCHANTILLONS ==================== -->
+<div id="v-samples" class="view"><div class="tabs"><button onclick="haptic();go('journal')">Cahier</button><button class="active" aria-current="page">Échantillons</button><button onclick="haptic();go('analyses')">Tubes RMN</button></div><div id="smp-page"></div></div>
 
-    <div id="new-smp-box" class="collapsible">
-      <div class="grid-2" style="margin-bottom:8px;">
-        <div class="field"><label>Nom</label><input type="text" class="txt" id="new-smp-name" placeholder="ECH-2026-A"></div>
-        <div class="field"><label>Volume (mL)</label><input type="text" inputmode="decimal" id="new-smp-vol" value="500"></div>
-      </div>
-      <div class="field" style="margin-bottom:8px;">
-        <label>Expérience</label>
-        <input type="text" class="txt" id="new-smp-exp" list="exp-presets" placeholder="ex. RMN à 24h">
-      </div>
-      <div class="grid-2" style="margin-bottom:8px;">
-        <div class="field"><label>Stockage</label><input type="text" class="txt" id="new-smp-loc" list="loc-presets" placeholder="Congélateur -80°C"></div>
-        <div class="field"><label>Traitement</label><input type="text" class="txt" id="new-smp-treat" list="treat-presets" placeholder="Brut"></div>
-      </div>
-      <div class="vine-block" id="new-smp-meta"></div>
-      <button class="btn-main" style="margin-top:4px;" onclick="addNewSample()">Créer l'échantillon</button>
-    </div>
-  </div>
-
-  <div class="search"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L17 17"/></svg><input type="search" id="smp-search" placeholder="Nom, lot, condition, métadonnées…" oninput="window._smpQuery=this.value;renderSamplesPage()"></div>
-  <div class="exp-bar" id="exp-filter-bar"></div>
-  <div id="samples-list"></div>
+<!-- ==================== RECETTES ==================== -->
+<div id="v-recipes" class="view has-hero">
+  <section class="hero">
+    <button class="back" onclick="back()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg><span></span></button>
+    <label class="pick"><span class="pick-name" id="rcp-name">PBS</span><select id="rcp-select" aria-label="Recette" onchange="setRecipe('id', this.value)"></select></label>
+    <div class="hero-ph" id="rcp-ph"></div>
+    <div class="stage" data-stage="recipes"></div>
+    <div class="hero-xp" id="rcp-xp"></div>
+  </section>
+  <section class="sheet"><div class="card" id="rcp-card"></div></section>
 </div>
 
-<!-- ==================== 3. TAMPON ==================== -->
-<div id="v-5x" class="view">
-  <div class="seg sans three subnav"><button class="active">Tampon nX</button><button onclick="haptic();go('mothers')">Réactifs</button><button onclick="haptic();go('products')">Produits</button></div>
-  <div class="card">
-    <div class="visual-hero">
-      <div class="hero-figure">
-        <svg class="bottle-svg" width="62" height="136" viewBox="0 0 42 92">
-          <defs>
-            <linearGradient id="gBottle" x1="0" x2="1">
-              <stop offset="0" stop-color="#ffffff" stop-opacity=".95"/>
-              <stop offset=".5" stop-color="#f2f4f6" stop-opacity=".5"/>
-              <stop offset="1" stop-color="#dde1e6" stop-opacity=".95"/>
-            </linearGradient>
-            <linearGradient id="gCapBlue" x1="0" x2="1">
-              <stop offset="0" stop-color="#11479e"/><stop offset=".4" stop-color="#2f7ae6"/><stop offset="1" stop-color="#0d3a82"/>
-            </linearGradient>
-            <linearGradient id="gBufBody" x1="0" x2="1">
-              <stop offset="0" stop-color="#6741d9" stop-opacity=".42"/><stop offset=".4" stop-color="#8b70ec" stop-opacity=".26"/><stop offset="1" stop-color="#5333bd" stop-opacity=".45"/>
-            </linearGradient>
-            <clipPath id="bottleClip"><path d="M6.8 27 Q6.8 21 14 19.4 L28 19.4 Q35.2 21 35.2 27 L35.2 80 Q35.2 82.6 32.6 82.6 L9.4 82.6 Q6.8 82.6 6.8 80 Z"/></clipPath>
-          </defs>
-          <!-- bouchon GL45 -->
-          <rect x="11" y="1" width="20" height="10" rx="2" fill="url(#gCapBlue)"/>
-          <g stroke="#0a2f6b" stroke-width=".5" opacity=".55">
-            <line x1="14" y1="2.5" x2="14" y2="9.5"/><line x1="17" y1="2.5" x2="17" y2="9.5"/><line x1="20" y1="2.5" x2="20" y2="9.5"/>
-            <line x1="23" y1="2.5" x2="23" y2="9.5"/><line x1="26" y1="2.5" x2="26" y2="9.5"/><line x1="29" y1="2.5" x2="29" y2="9.5"/>
-          </g>
-          <!-- col + corps -->
-          <path d="M13.5 11 L13.5 17.5 Q6 19.6 6 27 L6 80 Q6 83.5 9.5 83.5 L32.5 83.5 Q36 83.5 36 80 L36 27 Q36 19.6 28.5 17.5 L28.5 11 Z" fill="url(#gBottle)"/>
-          <g clip-path="url(#bottleClip)" class="liquid">
-            <rect x="5" y="38" width="32" height="48" fill="url(#gBufBody)"/>
-            <rect id="b5x-svg-d2o" x="5" y="38" width="32" height="0" fill="#0b7f95" opacity=".42"/>
-            <rect x="5" y="32" width="32" height="6" fill="#2b8a3e" opacity=".38"/>
-            <rect x="5" y="26" width="32" height="6" fill="#d9480f" opacity=".32"/>
-            <path d="M5 25 Q21 28 37 25 L37 26.6 L5 26.6 Z" fill="#d9480f" opacity=".32"/>
-            <path d="M6.8 25.3 Q21 27.9 35.2 25.3" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width=".55"/>
-          </g>
-          <!-- graduations -->
-          <g stroke="#7d828b" stroke-width=".45" opacity=".8">
-            <line x1="29" y1="38" x2="33" y2="38"/><line x1="31" y1="44" x2="33" y2="44"/>
-            <line x1="29" y1="50" x2="33" y2="50"/><line x1="31" y1="56" x2="33" y2="56"/>
-            <line x1="29" y1="62" x2="33" y2="62"/><line x1="31" y1="68" x2="33" y2="68"/>
-            <line x1="29" y1="74" x2="33" y2="74"/>
-          </g>
-          <!-- contour + reflets -->
-          <path d="M13.5 11 L13.5 17.5 Q6 19.6 6 27 L6 80 Q6 83.5 9.5 83.5 L32.5 83.5 Q36 83.5 36 80 L36 27 Q36 19.6 28.5 17.5 L28.5 11" fill="none" stroke="#8f949c" stroke-width=".8"/>
-          <rect x="8.6" y="28" width="2" height="50" rx="1" fill="#fff" opacity=".6"/>
-          <rect x="15" y="12" width="1.2" height="5" rx=".6" fill="#fff" opacity=".55"/>
-        </svg>
-      </div>
-      <div class="hero-stats">
-        <div class="stat-tile"><span class="stat-lbl"><i style="background:var(--phos)"></i><span id="lbl-b-phos">Phosphate 5X</span></span><span class="stat-val" style="color:var(--phos);" id="val-b-phos">750 mM</span></div>
-        <div class="stat-tile"><span class="stat-lbl"><i style="background:var(--buf)"></i>Stock actuel</span><span class="stat-val" style="color:var(--buf);" id="val-b-stock">10.0 mL</span></div>
-        <div class="stat-tile"><span class="stat-lbl"><i style="background:var(--dss)"></i><span id="lbl-b-dss">DSS 5X</span></span><span class="stat-val" style="color:var(--dss);" id="val-b-dss">5.0 mM</span></div>
-        <div class="stat-tile"><span class="stat-lbl"><i style="background:var(--nan3)"></i><span id="lbl-b-nan3">NaN₃ 5X</span></span><span class="stat-val" style="color:var(--nan3);" id="val-b-nan3">5.0 mM</span></div>
-      </div>
-    </div>
-  </div>
-
-  <div class="card">
-    <div class="card-head">
-      <span class="card-title" id="buf-card-title">Préparation Tampon 5X</span>
-      <button class="toggle-link" onclick="toggleBlock('buf-adv', this)">Conc. ▾</button>
-    </div>
-
+<!-- ==================== TAMPON RMN nX ==================== -->
+<div id="v-5x" class="view has-hero">
+  <section class="hero">
+    <button class="back" onclick="back()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg><span></span></button>
+    <h1 class="pick-name" id="buf-card-title">Tampon</h1>
+    <div class="hero-ph" id="x5-ph"></div>
+    <div class="stage" data-stage="5x"></div>
+    <dl class="hero-list">
+      <div><dt id="lbl-b-phos"></dt><dd id="val-b-phos"></dd></div><div><dt id="lbl-b-dss"></dt><dd id="val-b-dss"></dd></div>
+      <div><dt id="lbl-b-nan3"></dt><dd id="val-b-nan3"></dd></div><div><dt>En flacon</dt><dd id="val-b-stock"></dd></div>
+    </dl>
+  </section>
+  <section class="sheet"><div class="card">
+    <div class="card-head"><h2 class="card-title">Préparation</h2><button class="toggle-link" onclick="toggleBlock('buf-adv', this)">Concentrations ▾</button></div>
     <div class="seg" id="factorPills">
       <button onclick="setFactor(2)">2X</button>
       <button onclick="setFactor(4)">4X</button>
@@ -248,8 +101,8 @@
 
     <div class="grid-3" style="margin-bottom:10px;">
       <div class="field"><label>Volume (mL)</label><input type="text" inputmode="decimal" id="vol5x" value="10" oninput="calc5X()"></div>
-      <div class="field"><label>D₂O tampon (%)</label><input type="text" inputmode="decimal" id="bufD2oPctIn" value="0" oninput="syncFromBufConc()"></div>
-      <div class="field"><label>Stock (mL)</label><input type="text" inputmode="decimal" id="stock5xDirect" value="10" oninput="setStockDirect('b5x', this.value)"></div>
+      <div class="field"><label>D₂O (%)</label><input type="text" inputmode="decimal" id="bufD2oPctIn" value="0" oninput="syncFromBufConc()"></div>
+      <div class="field"><label>Stock (mL)</label><input type="text" inputmode="decimal" id="stock5xDirect" value="10" onchange="setStockDirect('b5x', this.value)"></div>
     </div>
 
     <div id="buf-adv" class="collapsible" style="margin-bottom:10px;">
@@ -258,14 +111,14 @@
         <div class="field"><label id="in-lbl-dss">DSS (mM)</label><input type="text" inputmode="decimal" id="stockDssIn" value="5" oninput="syncFromBufConc()"></div>
         <div class="field"><label id="in-lbl-nan3">NaN₃ (mM)</label><input type="text" inputmode="decimal" id="stockNan3In" value="5" oninput="syncFromBufConc()"></div>
       </div>
-      <div class="field" style="margin-bottom:10px;"><label>Preset rapide D₂O dans tampon</label>
+      <div class="field" style="margin-bottom:10px;"><label>D₂O courant</label>
         <select class="txt" id="bufD2oPreset" onchange="document.getElementById('bufD2oPctIn').value=this.value;syncFromBufConc()">
           <option value="0">0 % (H₂O pur)</option>
           <option value="50">50 % D₂O (standard 5X → 10% tube)</option>
           <option value="100">100 % D₂O</option>
         </select>
       </div>
-      <button class="btn-ghost wide" onclick="openMath('5x')">ƒ(x)&nbsp; Formules</button>
+      <button class="btn-ghost wide" onclick="openMath('5x')">Formules</button>
     </div>
 
     <div class="grid-2" style="margin-bottom:10px;">
@@ -273,40 +126,39 @@
       <div class="field"><label>Péremption prévue</label><div class="xp-preview" id="buf-xp-preview">—</div></div>
     </div>
     <div id="buf-warn" class="alert"></div>
+    <div id="buf-azide"></div>
     <div id="steps-5x"></div>
 
-    <button class="btn-main" id="btn-5x-done" onclick="finish5X()">Valider & déduire des mères</button>
-  </div>
+    <button class="btn-main go" onclick="guide5X()">Commencer la préparation</button>
+    <button class="btn-text" id="btn-5x-done" onclick="finish5X()">Valider & déduire des mères</button>
+  </div></section>
 </div>
 
-<!-- ==================== 4. RÉACTIFS ==================== -->
+<!-- ==================== SOLUTIONS MÈRES ==================== -->
 <div id="v-mothers" class="view">
-  <div class="seg sans three subnav"><button onclick="haptic();go('5x')">Tampon nX</button><button class="active">Réactifs</button><button onclick="haptic();go('products')">Produits</button></div>
-  <span class="eyebrow" style="margin-left:4px;">Stocks · flacons</span>
-  <div class="vial-grid" id="flacon-grid"></div>
-
-  <div class="card">
-    <div class="card-head">
-      <span class="card-title" id="prep-title">Solution mère</span>
-      <button class="toggle-link" onclick="openMath('mothers')">ƒ(x)</button>
-    </div>
-    <div id="prep-body"></div>
+  <div class="tiles">
+    <button class="back" onclick="back()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg><span></span></button>
+    <h1 class="pick-name">Solutions mères</h1>
+    <div class="vial-grid" id="flacon-grid"></div>
   </div>
+  <div class="card"><div class="card-head"><h2 class="card-title" id="prep-title">Solution mère</h2><button class="toggle-link" onclick="openMath('mothers')">Formules</button></div><div id="prep-body"></div></div>
 </div>
 
-<!-- ==================== 4b. PRODUITS : pesée, inventaire, base, stabilité ==================== -->
-<div id="v-products" class="view">
-  <div class="seg sans three subnav"><button onclick="haptic();go('5x')">Tampon nX</button><button onclick="haptic();go('mothers')">Réactifs</button><button class="active">Produits</button></div>
-
-  <div class="card">
-    <div class="card-head">
-      <span class="card-title">Pesée</span>
-      <button class="toggle-link" onclick="openMath('weigh')">ƒ(x)</button>
-    </div>
+<!-- ==================== PESÉE, INVENTAIRE, BASE ==================== -->
+<div id="v-products" class="view has-hero">
+  <section class="hero hero-weigh">
+    <button class="back" onclick="back()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg><span></span></button>
+    <div class="hero-sub" id="w-hero-name"></div>
+    <div class="hero-mass" id="w-hero-mass"></div>
+    <div class="hero-sub" id="w-hero-sub"></div>
+    <div class="stage" data-stage="products"></div>
+  </section>
+  <section class="sheet"><div class="card">
+    <div class="card-head"><h2 class="card-title">Pesée</h2><button class="toggle-link" onclick="openMath('weigh')">Formules</button></div>
     <div class="field" style="margin-bottom:8px;"><label>Produit</label><select class="txt" id="w-product" onchange="setWeigh('productId', this.value)"></select></div>
     <div id="w-info"></div>
     <div class="grid-3" style="margin-bottom:8px;">
-      <div class="field"><label>Concentration</label><input type="text" inputmode="decimal" id="w-conc" oninput="setWeigh('conc', this.value)"></div>
+      <div class="field"><label>Conc.</label><input type="text" inputmode="decimal" id="w-conc" oninput="setWeigh('conc', this.value)"></div>
       <div class="field"><label>Unité</label><select class="txt" id="w-unit" onchange="setWeigh('unit', this.value)"></select></div>
       <div class="field"><label>Volume (mL)</label><input type="text" inputmode="decimal" id="w-vol" oninput="setWeigh('vol', this.value)"></div>
     </div>
@@ -319,10 +171,9 @@
     <div class="field" style="margin-top:10px;"><label>Étiquette (option)</label><input type="text" class="txt" id="w-label" placeholder="ex. NaCl 5 M — stock salle 2"></div>
     <button class="btn-main" onclick="saveWeighedSolution()">Enregistrer la solution préparée</button>
   </div>
-
   <div class="card">
     <div class="card-head">
-      <span class="card-title">Solutions préparées (<span id="sol-count">0</span>)</span>
+      <h2 class="card-title">Solutions préparées (<span id="sol-count">0</span>)</h2>
       <button class="btn-ghost" onclick="exportSolutionsCsv()">⤓ CSV</button>
     </div>
     <div id="sol-list"></div>
@@ -330,7 +181,7 @@
 
   <div class="card">
     <div class="card-head">
-      <span class="card-title">Base de produits (<span id="prod-count">0</span>)</span>
+      <h2 class="card-title">Base de produits (<span id="prod-count">0</span>)</h2>
       <button class="btn-ghost" onclick="toggleBlock('new-prod-box', this)">+ Produit ▾</button>
     </div>
     <div id="new-prod-box" class="collapsible" style="margin:0 0 12px;">
@@ -360,19 +211,21 @@
 
   <div class="card">
     <div class="card-head">
-      <span class="card-title">Stabilité en solution (jours)</span>
+      <h2 class="card-title">Stabilité en solution (jours)</h2>
       <button class="toggle-link" onclick="toggleBlock('stab-box', this)">Modifier ▾</button>
     </div>
     <p class="fine">Valeurs <strong>indicatives et prudentes</strong> issues de pratiques de laboratoire courantes. Elles ne remplacent ni la fiche technique du fournisseur ni la SOP de votre laboratoire : ajustez-les. Case vide = conservation déconseillée.</p>
     <div id="stab-box" class="collapsible"><div id="stab-table"></div></div>
   </div>
+  </section>
 </div>
 
-<!-- ==================== 5. ANALYSES ==================== -->
+<!-- ==================== SUIVI DES TUBES ==================== -->
 <div id="v-analyses" class="view">
+  <div class="tiles"><div class="tabs"><button onclick="haptic();go('journal')">Cahier</button><button onclick="haptic();go('samples')">Échantillons</button><button class="active" aria-current="page">Tubes RMN</button></div><h1 class="pick-name">Portoir</h1><div class="rack" id="tube-rack"></div><button class="btn-main" onclick="go('tube')">Préparer un tube</button></div>
   <div class="card">
     <div class="card-head">
-      <span class="card-title">Tubes RMN (<span id="tube-total">0</span>)</span>
+      <h2 class="card-title">Tubes RMN (<span id="tube-total">0</span>)</h2>
       <button class="btn-ghost" onclick="exportTubesCsv()">⤓ Feuille CSV</button>
     </div>
     <div class="kpi-row" id="tube-kpis"></div>
@@ -381,36 +234,11 @@
   <div id="tubes-list"></div>
 </div>
 
-<!-- ==================== 6. CAHIER DE LABO ==================== -->
-<div id="v-journal" class="view">
-  <div class="card composer">
-    <div class="card-head">
-      <span class="card-title">Cahier de labo</span>
-      <span class="today" id="journal-today"></span>
-    </div>
-    <div class="seg sans" id="note-types">
-      <button class="active" onclick="setNoteType('note', this)">Note</button>
-      <button onclick="setNoteType('obs', this)">Observ.</button>
-      <button onclick="setNoteType('issue', this)">Problème</button>
-      <button onclick="setNoteType('protocol', this)">Protocole</button>
-    </div>
-    <div class="field"><label>Entrée</label><textarea id="note-text" rows="3" placeholder="Observation, déviation, paramètre d'acquisition…"></textarea></div>
-    <div class="snips" id="note-snips"></div>
-    <label class="chk-line"><input type="checkbox" id="note-link" checked><span id="note-link-lbl">Lier à l'échantillon actif</span></label>
-    <button class="btn-main" style="margin-top:8px;" onclick="addNote()">Ajouter au cahier</button>
-  </div>
 
-  <div class="exp-bar" id="journal-filters"></div>
-  <div class="search"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L17 17"/></svg><input type="search" id="journal-search" placeholder="Rechercher dans le cahier…" oninput="window._jQuery=this.value;renderJournal()"></div>
-  <div class="card" style="padding:4px 16px 10px;"><div id="journal-list"></div></div>
-
-  <div class="card settings-card">
-    <div class="card-head">
-      <span class="card-title">Paramètres & sauvegarde</span>
-      <button class="toggle-link" onclick="toggleBlock('settings-box', this)">Ouvrir ▾</button>
-    </div>
-    <div id="backup-info" class="backup-info"></div>
-    <div id="settings-box" class="collapsible">
+<!-- ==================== CAHIER ==================== -->
+<div id="v-journal" class="view"><div class="tabs"><button class="active" aria-current="page">Cahier</button><button onclick="haptic();go('samples')">Échantillons</button><button onclick="haptic();go('analyses')">Tubes RMN</button></div><div id="nb-page"></div></div>
+<div id="v-exp" class="view"></div>
+<div id="v-settings" class="view"><div class="fiche"><button class="back" onclick="back()"><svg viewBox="0 0 24 24"><path d="M15 4 7 12l8 8"/></svg><span></span></button><h1>Réglages</h1><div id="backup-info" class="backup-info"></div><div id="photo-info" class="fine"></div>
       <div class="grid-2" style="margin-bottom:8px;">
         <div class="field"><label>Opérateur·rice</label><input type="text" class="txt" id="set-operator" placeholder="Initiales" oninput="updateSetting('operator', this.value)"></div>
         <div class="field"><label>Projet</label><input type="text" class="txt" id="set-project" placeholder="Métabolomique" oninput="updateSetting('project', this.value)"></div>
@@ -433,10 +261,20 @@
         <button class="btn-ghost" onclick="exportSolutionsCsv()">Solutions (.csv)</button>
         <button class="btn-ghost" onclick="window.print()">Imprimer / PDF</button>
       </div>
-      <p class="fine" style="margin-top:12px;">BufferMaker · logiciel libre sous licence GPL-3.0 · <a href="https://github.com/BridgEnzo/BufferMaker" target="_blank" rel="noopener">code source</a>. Fourni sans garantie : vérifiez les calculs critiques.</p>
-    </div>
-  </div>
-</div>
+      <p class="fine" style="margin-top:12px;">BufferMaker · logiciel libre sous licence AGPL-3.0 · <a href="https://github.com/BridgEnzo/BufferMaker" target="_blank" rel="noopener">code source</a>. Fourni sans garantie : vérifiez les calculs critiques.</p></div></div>
+
+<!-- ==================== LIVRES, CALCULS, FICHES (js/pages.js) ==================== -->
+<div id="v-books" class="view"></div>
+<div id="v-book" class="view"></div>
+<div id="v-tools" class="view"></div>
+<div id="v-know" class="view"></div>
+<div id="v-fiche" class="view"></div>
+<div id="v-mix" class="view"></div>
+<div id="v-quiz" class="view"></div>
+<div id="v-atlas" class="view has-hero"><section class="hero hero-atlas"><button class="back" onclick="back()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg><span></span></button><h1 class="pick-name">Quel tampon ?</h1><div class="hero-ph"><b id="at-ph"></b><span>pH recherché</span></div><div class="stage" data-stage="atlas"></div></section><section class="sheet"><div class="card" id="at-body"></div></section></div>
+<div id="v-lab" class="view has-hero"><section class="hero hero-lab"><button class="back" onclick="back()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg><span></span></button><div class="hero-ph"><b id="lab-ph"></b><span id="lab-sub"></span></div><div class="stage" data-stage="lab"></div></section><section class="sheet"><div class="card" id="lab-body"></div></section></div>
+<div id="v-calc" class="view has-hero"><section class="hero hero-calc"><button class="back" onclick="back()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg><span></span></button><h1 class="hero-sub" id="calc-t"></h1><div class="hero-mass" id="calc-big"></div><div class="hero-sub" id="calc-sub"></div><div class="stage" data-stage="calc"></div></section><section class="sheet"><div class="card" id="calc-body"></div></section></div>
+</main>
 
 <datalist id="exp-presets">
   <option value="RMN T0">
@@ -477,28 +315,7 @@
   <option value="Feuille"><option value="Sarment"><option value="Racine"><option value="Sève"><option value="Vin">
 </datalist>
 
-<nav class="nav">
-  <button class="active" data-views="tube" onclick="haptic();go('tube', this)">
-    <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M9 3h6M10 3v15a2 2 0 1 0 4 0V3M10 12h4"/></svg>
-    <span>Tube</span>
-  </button>
-  <button data-views="samples" onclick="haptic();go('samples', this)">
-    <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M5 4h5M6 4v12l1.5 4L9 16V4M14 4h5M15 4v12l1.5 4L18 16V4"/><path d="M6 11h3M15 9h3" opacity=".6"/></svg>
-    <span>Échantillons</span>
-  </button>
-  <button data-views="analyses" onclick="haptic();go('analyses', this)">
-    <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M3.5 17.5h2l1.2-3 1.3 3h1.5l1.5-12 1.5 12h1.4l1-5 1 5h1.6l.8-2 .8 2h1.4"/></svg>
-    <span>Analyses</span>
-  </button>
-  <button data-views="5x mothers products" onclick="haptic();go(window._lastSol || '5x', this)">
-    <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><rect x="8" y="2.5" width="8" height="3.5" rx="1"/><path d="M9 6v1.6C6.5 8.4 5.5 9.8 5.5 12v7.5A1.5 1.5 0 0 0 7 21h10a1.5 1.5 0 0 0 1.5-1.5V12c0-2.2-1-3.6-3.5-4.4V6"/><path d="M5.5 14h13" opacity=".6"/></svg>
-    <span>Solutions</span>
-  </button>
-  <button data-views="journal" onclick="haptic();go('journal', this)">
-    <svg fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19"/><path d="M9 7.5h6M9 11h4" opacity=".7"/></svg>
-    <span>Cahier</span>
-  </button>
-</nav>
+<nav class="nav" aria-label="Principal"><button data-views="home tube" onclick="haptic();go('home')"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="liq" d="M4.6 13h5.8v6.4H4.6zM14.2 15h5.2v4.4h-5.2z"/><path d="M5.5 5h4v2.2c1 .6 1.5 1.4 1.5 2.6v9.7H4V9.8c0-1.2.5-2 1.5-2.6zM15 9h3.6v1.8c.9.5 1.4 1.2 1.4 2.2v6.5h-6.4V13c0-1 .5-1.7 1.4-2.2zM2 21.5h20"/></svg><span>Paillasse</span></button><button data-views="books book recipes 5x mothers" onclick="haptic();go('books')"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="liq" d="M4 4h5v16H4zM15.200 6l4.300-1.200 3 14.700-4.300 1.200z"/><path d="M4 3.500h5v17H4zM9 6.500h5v14H9zM14.800 5.500l4.400-1.200 3.300 15-4.400 1.200zM4 8h5M4 16.500h5M9 10h5"/></svg><span>Livres</span></button><button data-views="tools calc lab products" onclick="haptic();go('tools')"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="liq" d="M6 10.500h12V21H6z"/><path d="M5 2.500h14v19H5zM8 5.500h8v3H8zM8.500 12.500h.01M12 12.500h.01M15.500 12.500h.01M8.500 16h.01M12 16h.01M15.500 16v2.500M8.500 19h.01M12 19h.01"/></svg><span>Calculs</span></button><button data-views="know atlas fiche mix quiz" onclick="haptic();go('know')"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="liq" d="M12 7v14c-2-1.500-5-2-9-2V5c4 0 7 .5 9 2z"/><path d="M12 7v14c-2-1.500-5-2-9-2V5c4 0 7 .5 9 2zM12 7c2-1.500 5-2 9-2v14c-4 0-7 .5-9 2M6 9.500c1.200.1 2.200.3 3 .6M18 9.500c-1.200.1-2.200.3-3 .6M6 13c1.200.1 2.200.3 3 .6"/></svg><span>Fiches</span></button><button data-views="journal exp samples analyses" onclick="haptic();go('journal')"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="liq" d="M8 3h11v18H8z"/><path d="M5 3h14v18H5zM8 3v18M11 8h5M11 12h5M11 16h3"/></svg><span>Cahier</span></button></nav>
 
 <!-- Modales -->
 <div class="modal-bg" id="mathModal" onclick="if(event.target===this) closeModal('mathModal')">
@@ -582,11 +399,104 @@
   </div>
 </div>
 
-<div class="toast" id="toast"><span id="toast-msg"></span><button id="toast-undo">Annuler</button></div>
+<div class="modal-bg" id="recipeModal" onclick="if(event.target===this) closeModal('recipeModal')">
+  <div class="modal-box">
+    <div class="modal-head"><h3 id="re-title">Nouvelle recette</h3><button class="btn-ghost" onclick="closeModal('recipeModal')">Fermer</button></div>
+    <div class="field" style="margin-bottom:8px;"><label>Nom</label><input type="text" class="txt" id="re-name" placeholder="Tampon de lyse maison"></div>
+    <div class="grid-3" style="margin-bottom:12px;">
+      <div class="field"><label>pH (option)</label><input type="text" inputmode="decimal" id="re-ph" placeholder="7.5"></div>
+      <div class="field"><label>Ajuster avec</label><select class="txt" id="re-adjust"><option value="HCl">HCl</option><option value="NaOH">NaOH</option><option value="KOH">KOH</option></select></div>
+      <div class="field"><label>Stabilité</label><select class="txt" id="re-stab"></select></div>
+    </div>
+    <span class="eyebrow">Ingrédients (concentration finale à 1X)</span>
+    <div id="re-items"></div>
+    <button class="btn-ghost wide" onclick="reAdd()">+ Ingrédient</button>
+    <div class="field" style="margin-top:10px;"><label>Note (option)</label><input type="text" class="txt" id="re-note" placeholder="Ajouter le DTT juste avant usage"></div>
+    <button class="btn-main" onclick="saveRecipe()">Enregistrer la recette</button>
+    <button class="btn-ghost wide del" id="re-del" style="margin-top:10px;" onclick="deleteRecipe()">Supprimer cette recette</button>
+  </div>
+</div>
+
+<div class="modal-bg" id="useModal" onclick="if(event.target===this) closeModal('useModal')">
+  <div class="modal-box">
+    <div class="modal-head"><h3 id="use-title">Utiliser</h3><button class="btn-ghost" onclick="closeModal('useModal')">Fermer</button></div>
+    <div class="tm-info" id="use-info"></div>
+    <div class="grid-2" style="margin-bottom:8px;">
+      <div class="field"><label>Volume prélevé (mL)</label><input type="text" inputmode="decimal" id="use-vol" placeholder="10"></div>
+      <div class="field"><label>Échantillon (option)</label><select class="txt" id="use-smp"></select></div>
+    </div>
+    <div class="field"><label>Pour quoi ?</label><input type="text" class="txt" id="use-for" placeholder="Production, dialyse, lavage colonne…"></div>
+    <button class="btn-main" onclick="confirmUse()">Prélever et noter au cahier</button>
+  </div>
+</div>
+
+<div class="modal-bg" id="exportModal" onclick="if(event.target===this) closeModal('exportModal')">
+  <div class="modal-box">
+    <div class="modal-head"><h3 id="exportTitle">Export</h3><button class="btn-ghost" onclick="closeModal('exportModal')">Fermer</button></div>
+    <div class="field"><label>Contenu</label><textarea id="export-text" rows="10" readonly></textarea></div>
+    <button class="btn-main" onclick="copyExport()">Copier</button>
+  </div>
+</div>
+
+<div class="modal-bg" id="confirmModal" onclick="if(event.target===this) closeModal('confirmModal')">
+  <div class="modal-box" role="alertdialog" aria-labelledby="confirmTitle">
+    <div class="modal-head"><h3 id="confirmTitle"></h3></div>
+    <ul id="confirmBody" class="confirm-list"></ul>
+    <div class="grid-2"><button class="btn-ghost" style="min-height:50px;" onclick="closeModal('confirmModal')">Revenir</button><button class="btn-main" style="margin:0;min-height:50px;padding:10px;" id="confirmOk"></button></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"><span id="toast-msg"></span><button id="toast-undo">Annuler</button></div>
 <input type="file" id="import-file" accept=".json,application/json" style="display:none" onchange="importJson(this)">
 
-<script src="js/products.js"></script>
-<script src="js/chem.js"></script>
-<script src="js/app.js"></script>
+<div class="modal-bg" id="infoModal" onclick="if(event.target===this) closeModal('infoModal')"><div class="modal-box"><div class="modal-head"><h3 id="info-t"></h3><button class="btn-ghost" onclick="closeModal('infoModal')">Fermer</button></div><div id="info-b"></div></div></div>
+<div class="modal-bg" id="findModal" onclick="if(event.target===this) closeModal('findModal')"><div class="modal-box tall"><div class="search big"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L17 17"/></svg><input type="search" id="find-in" placeholder="Tampon, produit, calcul, geste…" aria-label="Rechercher partout" oninput="renderFind()"><button class="btn-ghost" onclick="closeModal('findModal')">Fermer</button></div><div id="find-out"></div></div></div>
+<div class="write-bar" id="write-bar"><button class="wb-text" onclick="openWriter()">Écrire une ligne…</button><button aria-label="Noter une mesure" onclick="openWriter('measure')"><svg viewBox="0 0 24 24"><path d="M4 17a8 8 0 0 1 16 0M12 17l4-6M4 20h16M6.500 11.500l1 1M12 9v1.500"/></svg></button><button aria-label="Ajouter une photo" onclick="openWriter('photo')"><svg viewBox="0 0 24 24"><path d="M3 8h4l2-3h6l2 3h4v11H3z"/><circle cx="12" cy="13" r="3.500"/></svg></button></div>
+<div class="modal-bg" id="writeModal" onclick="if(event.target===this) closeWriter()"><div class="modal-box writer" id="writer"></div></div>
+<div class="modal-bg" id="entryModal" onclick="if(event.target===this) closeModal('entryModal')"><div class="modal-box" id="entry-box"></div></div>
+<div class="modal-bg" id="calModal" onclick="if(event.target===this) closeModal('calModal')"><div class="modal-box" id="cal-box"></div></div>
+<div class="modal-bg" id="nbFind" onclick="if(event.target===this) closeModal('nbFind')"><div class="modal-box tall"><div class="search big"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L17 17"/></svg><input type="search" id="nb-q" placeholder="Chercher dans le cahier…" aria-label="Chercher dans le cahier" oninput="renderNbFind()"><button class="btn-ghost" onclick="closeModal('nbFind')">Fermer</button></div><div class="exp-bar" id="nb-types"></div><div id="nb-out"></div></div></div>
+<div class="modal-bg" id="expModal" onclick="if(event.target===this) closeModal('expModal')"><div class="modal-box" id="exp-box"></div></div>
+<div class="modal-bg" id="newSampleModal" onclick="if(event.target===this) closeModal('newSampleModal')"><div class="modal-box"><div class="modal-head"><h3>Nouvel échantillon</h3><button class="btn-ghost" onclick="closeModal('newSampleModal')">Fermer</button></div>
+      <div class="grid-2" style="margin-bottom:8px;">
+        <div class="field"><label>Nom</label><input type="text" class="txt" id="new-smp-name" placeholder="ECH-2026-A"></div>
+        <div class="field"><label>Volume (mL)</label><input type="text" inputmode="decimal" id="new-smp-vol" value="500"></div>
+      </div>
+      <div class="field" style="margin-bottom:8px;">
+        <label>Expérience</label>
+        <input type="text" class="txt" id="new-smp-exp" list="exp-presets" placeholder="ex. RMN à 24h">
+      </div>
+      <div class="grid-2" style="margin-bottom:8px;">
+        <div class="field"><label>Stockage</label><input type="text" class="txt" id="new-smp-loc" list="loc-presets" placeholder="Congélateur -80°C"></div>
+        <div class="field"><label>Traitement</label><input type="text" class="txt" id="new-smp-treat" list="treat-presets" placeholder="Brut"></div>
+      </div>
+      <div class="vine-block" id="new-smp-meta"></div>
+      <button class="btn-main" onclick="addNewSample()">Ranger l'échantillon</button></div></div>
+<div class="modal-bg" id="smpModal" onclick="if(event.target===this) closeModal('smpModal')"><div class="modal-box" id="smp-box"></div></div>
+<div class="viewer" id="viewer" onclick="this.classList.remove('open')"><img alt=""></div>
+<input type="file" id="photo-file" accept="image/*" multiple style="display:none" onchange="addPhotos(this)">
+<div id="stamp-show" class="stamp-show" aria-hidden="true"></div>
+<div id="ring" class="ring" role="alertdialog" aria-label="Minuteur terminé"><b id="ring-n"></b><span>Terminé</span><button class="btn-main" onclick="Timers.stopRing()">Arrêter</button></div>
+
+<!-- Mode guidé -->
+<div id="guide" tabindex="-1" class="guide" role="dialog" aria-modal="true" aria-label="Préparation guidée">
+  <div class="g-top"><button class="g-x" onclick="Guide.close()" aria-label="Quitter">✕</button><div class="g-bar" id="g-bar"></div><button class="g-x" id="g-voice" onclick="Guide.voice()" aria-label="Lecture à voix haute" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 9.500v5h3.500L12 19V5L7.500 9.500zM15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/></svg></button></div>
+  <canvas id="g-glass"></canvas>
+  <div class="g-txt" id="g-txt" aria-live="polite"></div>
+  <div class="g-act"><button class="g-back" id="g-back" onclick="Guide.prev()">Retour</button><button class="g-next" id="g-next" onclick="Guide.next()">Fait</button></div>
+</div>
+
+<script src="js/products.js?v=3.0.0"></script>
+<script src="js/chem.js?v=3.0.0"></script>
+<script src="js/recipes.js?v=3.0.0"></script>
+<script src="js/knowledge.js?v=3.0.0"></script>
+<script src="js/glass.js?v=3.0.0"></script>
+<script src="js/ui.js?v=3.0.0"></script>
+<script src="js/app.js?v=3.0.0"></script>
+<script src="js/recipes-ui.js?v=3.0.0"></script>
+<script src="js/pages.js?v=3.0.0"></script>
+<script src="js/notebook.js?v=3.0.0"></script>
+<script src="js/example.js?v=3.0.0"></script>
+<script>bootUi();</script>
 </body>
 </html>

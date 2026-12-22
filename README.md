@@ -1,112 +1,120 @@
 # BufferMaker
 
-**Offline bench companion for preparing buffers and stock solutions — with a weighable-product database, solution shelf-life tracking, NMR tube preparation and an automatic lab notebook.**
+**The bench companion for buffers: recipe books, worked calculations, pH reference sheets, solution stocks and a lab notebook. Free, offline, on your phone.**
 
 [![Tests](https://github.com/BridgEnzo/BufferMaker/actions/workflows/tests.yml/badge.svg)](https://github.com/BridgEnzo/BufferMaker/actions/workflows/tests.yml)
-[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPLv3-blue.svg)](LICENSE)
 [![PWA](https://img.shields.io/badge/PWA-offline-1f7a5a.svg)](https://bridgenzo.github.io/BufferMaker/)
 
-**▶ Open the app: <https://bridgenzo.github.io/BufferMaker/>** — install it on a phone or tablet via *“Add to Home Screen”*. It works fully offline; data never leaves the device.
+**▶ Open the app: <https://bridgenzo.github.io/BufferMaker/>**, then *“Add to Home Screen”*. It works without a connection and your data stays on the device. The interface is in French.
 
 > 🇫🇷 [Version française plus bas](#-version-française)
 
----
+| Bench | Books | Recipe | Guided mode | pH lab | Notebook |
+|---|---|---|---|---|---|
+| ![Bench](docs/screens/bench.jpg) | ![Books](docs/screens/books.jpg) | ![Recipe](docs/screens/recipe.jpg) | ![Guided mode](docs/screens/guided.jpg) | ![pH lab](docs/screens/ph-lab.jpg) | ![Notebook](docs/screens/notebook.jpg) |
 
-## Features
+The screen takes the universal-indicator colour of the pH being prepared.
 
-| Module | What it does |
+## What it does
+
+| Space | Content |
 |---|---|
-| **Weighing** | Pick a product from the database (34 common reagents with CAS number, formula, molar mass, hydrate forms, density, GHS pictograms) or add your own. Enter a target concentration (M, mM, µM, g/L, mg/mL, % w/v) and volume → mass to weigh, corrected for purity, or volume to pipette for liquids (corrected for density and assay, e.g. HCl 37 %). |
-| **Solution shelf life** | Every prepared solution gets a lot number, preparation date, storage condition (RT, 2–8 °C, −20 °C, −80 °C) and an expiry date computed from a **stability-in-solution profile**. Profiles are editable. Expired or soon-to-expire solutions are flagged everywhere they are used. |
-| **Buffer stocks** | Henderson–Hasselbalch calculator for 8 buffer systems (Na/K phosphate, acetate, formate, citrate, MES, HEPES, Tris-HCl) with selectable hydrate forms. Concentrated *n*X working buffer prepared from stock solutions by C₁V₁ = C₂V₂. **The expiry of an *n*X buffer is capped by the earliest expiry of the stocks it was made from**, and topping up a leftover keeps the earliest date. |
-| **NMR tubes** | Pipetting checklist for an NMR tube of any volume (600 µL 5 mm, 200 µL 3 mm…): buffer, sample, D₂O top-up, final reference (DSS or TSP-d₄) and NaN₃ concentrations. Each tube records the buffer lot used. |
-| **Samples** | Sample inventory with aliquoting, parent/child tracking and remaining volumes. Metadata fields follow a selectable profile (*generic* or *vine & wine*). |
-| **Analyses** | NMR tube register with status workflow (prepared → autosampler → acquired → processed). |
-| **Lab notebook** | Every preparation, lot, tube and edit is logged automatically with timestamp and operator; manual notes, observations and deviations can be added. |
-| **Exports** | Full JSON backup/restore, CSV (samples, tubes, solution inventory), Markdown notebook, print/PDF. |
-
-## Stability data — please read
-
-The shelf-life values shipped with BufferMaker are **indicative, conservative defaults** reflecting common laboratory practice. They are **not** a substitute for the supplier’s technical data sheet, the SDS, or your laboratory’s SOPs. Review and adjust them in *Solutions → Produits → Stabilité en solution*; your overrides are stored with your data and logged in the notebook. See [`docs/DATA.md`](docs/DATA.md).
+| **Bench** | Prepared solutions stand on shelves with their level, lot and expiry. Global search, timers, current experiment. |
+| **Books** | 63 recipes in 9 books: custom-pH buffers, stock solutions, salines, DNA/RNA, proteins, culture media, cells and tissues, NMR, and your own. Each recipe has its steps, its calculations with the actual numbers, and an explanation (pH, pitfalls, role of each ingredient, storage). Ingredients are weighed or taken from a stock solution, which is then deducted. |
+| **Guided mode** | One step per screen, with large buttons for gloved hands and optional voice reading. |
+| **Calculations** | Dilution, serial dilution, weighing, conversion, reaction mix, centrifugation, UV quantification, and a titration simulator. |
+| **Sheets** | 14 buffers compared by pH, incompatibility checker, how-to sheets, commercial acids, detergent CMC, quiz, and a database of 72 reagents (CAS, molar mass, GHS). |
+| **Notebook** | One page per day, filled in automatically by preparations. Notes, measurements with plots, photos. Experiments group everything related to them. Nothing is erased: corrections keep the previous version, and a signed page shows any later change. Samples are sorted by storage place. |
+| **NMR** | Working buffer, tube composition, tube rack and status tracking. |
 
 ## Calculations
 
-All chemistry lives in [`js/chem.js`](js/chem.js) as pure functions covered by unit tests:
+All chemistry lives in [`js/chem.js`](js/chem.js) as pure functions covered by unit tests.
 
-- Henderson–Hasselbalch: `[HA] = C / (1 + 10^(pH − pKa))`, `[A⁻] = C − [HA]`
-- Solid: `m (mg) = C (mol/L) × V (L) × M (g/mol) × 1000 / (purity/100)`
-- Liquid: `V (µL) = m (mg) / (assay/100) / ρ (g/mL)`
-- Dilution: `C₁V₁ = C₂V₂`
-- Expiry: `preparation date + shelf life(profile, storage)`; mixtures take `min()` of the ingredient expiries.
+- Weak acid: `[HA] = C / (1 + 10^(pH − pKa))`. Citrate: charge balance over its three pKa.
+- Temperature: `pKa(T) = pKa(25 °C) + ΔpKa/°C × (T − 25)`
+- Solid: `m = C × V × M / purity`. Liquid: `V = m / assay / ρ`. Dilution: `C₁V₁ = C₂V₂`.
+- Titration: numerical solution of the charge balance.
+- Expiry: preparation date + shelf life, never later than the earliest ingredient.
 
-pKa values are practical values at 25 °C and moderate ionic strength. Always verify the final pH with a calibrated pH meter.
+Citrate and phosphate ratios are tested against the Sigma-Aldrich Buffer Reference Center tables, and every molar mass against its formula.
+
+## Please read
+
+BufferMaker is a calculation aid. Shelf lives are **indicative defaults**, not a validated stability study, and recipes are common formulations. Check them against your own protocols, supplier data sheets and safety data sheets, and always verify the final pH with a calibrated meter. The incompatibility list covers common cases only. A page signature is a tamper indicator, not a legal electronic signature.
+
+## Data and privacy
+
+Data is stored in the browser (`localStorage`, and `IndexedDB` for photos). Nothing is sent to a server. **Export a backup regularly** from *Réglages*: clearing the browser data deletes everything. The backup file includes photos. Data from earlier versions is migrated on first launch.
 
 ## Project layout
 
 ```
 index.html            markup of the single-page app
-css/app.css           styles
-js/products.js        DATA — products, stability profiles, buffer systems, metadata profiles
+css/app.css           styles, light and dark themes
+js/products.js        DATA: reagents, stability profiles, buffer systems
+js/recipes.js         DATA: recipe books
+js/knowledge.js       DATA: buffer sheets, ingredient roles, incompatibilities, quiz
 js/chem.js            pure calculation functions (no DOM)
-js/app.js             user interface and state (localStorage)
+js/glass.js           real-time glassware renderer (WebGL) and pH colours
+js/ui.js              bench screen, hero visuals, guided mode
+js/app.js             state, storage, NMR buffer and tubes, exports
+js/recipes-ui.js      recipe screen and stock withdrawals
+js/pages.js           books, calculators, sheets, pH lab, quiz, timers, search
+js/notebook.js        notebook, experiments, photos, samples, backups
+js/example.js         optional example data
 sw.js                 service worker (offline cache)
-manifest.webmanifest  PWA manifest
-assets/icons/         app icons
-tests/                node:test unit tests (calculations + database integrity, incl. CAS check digits)
-docs/DATA.md          data model and how to contribute products / stability data
+tests/                node:test unit tests
+docs/DATA.md          data model and how to contribute
 ```
 
-No build step, no dependencies. Plain HTML/CSS/JS so the app can be audited, hosted anywhere and kept forever.
+No build step and no runtime dependencies: plain HTML, CSS and JavaScript.
 
 ## Development
 
 ```bash
 git clone https://github.com/BridgEnzo/BufferMaker.git
 cd BufferMaker
-npm test                 # runs node --test (Node ≥ 18), no install needed
-npx serve .              # or any static server, then open http://localhost:3000
+npm test                 # Node ≥ 18, nothing to install
+npx serve .              # or any static server
 ```
 
-The service worker only registers over `http(s)`. When releasing, bump `CACHE` in `sw.js` so installed apps pick up the new files.
-
-## Data & privacy
-
-Everything is stored in the browser’s `localStorage` on the device. Nothing is sent to a server. **Export a JSON backup regularly** — clearing browser data deletes it. The app reminds you when the last backup is older than 7 days.
-
-Upgrading from *RMN Bench*: existing data is migrated automatically on first launch (vine metadata is preserved and the *vine & wine* profile is activated).
+When releasing, bump the version in `package.json`, `sw.js`, `CITATION.cff` and the `?v=` addresses in `index.html`. A test checks that they match.
 
 ## Contributing
 
-Contributions are welcome — especially products and **referenced** stability data. See [CONTRIBUTING.md](CONTRIBUTING.md).
+Recipes, reagents and **referenced** stability data are especially welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
 Copyright © 2026 BridgEnzo.
-BufferMaker is free software: you can redistribute it and/or modify it under the terms of the **GNU General Public License v3.0 or later**. See [LICENSE](LICENSE).
 
-This software is provided **without any warranty**. It is a calculation aid: you remain responsible for checking critical preparations and for following your institution’s safety rules.
+BufferMaker is free software: you can redistribute it and/or modify it under the terms of the **GNU Affero General Public License**, version 3 or (at your option) any later version. See [LICENSE](LICENSE). In particular, if you modify it and let users interact with it over a network, you must offer them the source code of your version. It is provided **without any warranty**.
+
+Version 1.0.0 was released under GPL-3.0-or-later; later versions are under AGPL-3.0-or-later. The bundled fonts derive from Barlow and are under the [SIL Open Font License](assets/fonts/LICENSE-Barlow.txt).
 
 ---
 
 ## 🇫🇷 Version française
 
-**BufferMaker** est une application de paillasse hors ligne pour préparer tampons et solutions mères. Elle comprend une **base de données de produits à peser**, le **suivi de la durée de vie des solutions**, la préparation de **tubes RMN** et un **cahier de laboratoire** automatique.
+**Le compagnon de paillasse pour vos tampons : livres de recettes, calculs détaillés, fiches sur le pH, stocks de solutions et cahier de labo. Libre, hors ligne, sur votre téléphone.**
 
-**▶ Ouvrir l’application : <https://bridgenzo.github.io/BufferMaker/>** puis *« Ajouter à l’écran d’accueil »*. Tout fonctionne hors connexion et les données restent sur l’appareil.
+**▶ Ouvrir l’application : <https://bridgenzo.github.io/BufferMaker/>**, puis *« Ajouter à l’écran d’accueil »*.
 
-### Fonctionnalités
+- **Paillasse** : vos solutions sur des étagères, avec leur niveau, leur lot et leur péremption. Recherche globale et minuteurs.
+- **Livres** : 63 recettes en 9 livres, plus les vôtres. Chacune donne ses étapes, ses calculs avec leurs nombres, et des explications : pH, pièges, rôle des ingrédients, conservation. Les solutions mères utilisées sont déduites du stock.
+- **Mode guidé** : une étape par écran, de gros boutons pour les mains gantées, lecture à voix haute en option.
+- **Calculs** : dilution, gamme, pesée, conversions, mix de réactions, centrifugation, dosage UV et labo de titrage.
+- **Fiches** : 14 tampons comparés, testeur d’incompatibilités, bons gestes, acides commerciaux, quiz, base de 72 réactifs.
+- **Cahier** : une page par jour, remplie par vos préparations. Notes, mesures, photos, manips, signature de page. Rien ne s’efface : une correction garde l’ancienne version. Les échantillons sont rangés par lieu.
 
-- **Pesée** : choisissez un produit dans la base (CAS, formule, masse molaire, formes hydratées, masse volumique, pictogrammes SGH) ou ajoutez le vôtre. Indiquez une concentration (M, mM, µM, g/L, mg/mL, % m/v) et un volume : l’application donne la masse à peser corrigée de la pureté, ou le volume à prélever pour un liquide (corrigé de la masse volumique et du titre).
-- **Durée de vie des solutions** : chaque préparation reçoit un n° de lot, une date de préparation, une condition de conservation et une **date de péremption** calculée à partir d’un **profil de stabilité en solution** (modifiable). Les solutions périmées ou proches de l’être sont signalées partout où elles sont utilisées.
-- **Tampons** : calcul Henderson–Hasselbalch pour 8 systèmes (phosphate Na/K, acétate, formiate, citrate, MES, HEPES, Tris-HCl), choix de la forme hydratée et de la pureté. Tampon de travail *n*X préparé à partir des solutions mères. **La péremption du tampon *n*X est plafonnée par celle des solutions mères utilisées.**
-- **Tubes RMN** : liste de pipetage pour tout volume de tube, référence DSS ou TSP-d₄. Chaque tube garde la trace du lot de tampon utilisé.
-- **Échantillons** : inventaire, aliquotes, métadonnées selon un profil (*générique* ou *vigne & vin*).
-- **Analyses**, **cahier de labo** horodaté et **exports** (JSON, CSV, Markdown, PDF).
+### À lire
 
-### Données de stabilité
+BufferMaker est une aide au calcul. Les durées de conservation sont **indicatives** et les recettes sont des formulations courantes : comparez-les à vos protocoles, aux fiches techniques et aux fiches de sécurité, et vérifiez toujours le pH final. La signature d’une page signale les retouches ; ce n’est pas une signature électronique au sens légal.
 
-Les durées de vie fournies sont **indicatives et prudentes**. Elles ne remplacent ni la fiche technique du fournisseur, ni la FDS, ni la SOP de votre laboratoire. Elles sont **modifiables** dans *Solutions → Produits → Stabilité en solution*, et chaque modification est tracée dans le cahier.
+Les données restent dans le navigateur. **Exportez régulièrement une sauvegarde** depuis les Réglages ; elle contient aussi les photos.
 
 ### Licence
 
-Logiciel libre sous licence **GNU GPL v3.0 ou ultérieure**, fourni **sans garantie**. Vérifiez toujours les préparations critiques.
+Logiciel libre sous licence **GNU AGPL v3.0 ou ultérieure**, sans garantie. Si vous modifiez l’application et la proposez en ligne, vous devez donner accès au code de votre version. La version 1.0.0 était sous GPL-3.0-or-later.

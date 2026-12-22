@@ -48,10 +48,19 @@ The shipped values are **indicative and conservative**, typical of laboratory pr
 | Field | Meaning |
 |---|---|
 | `pka`, `rangeMin`, `rangeMax`, `defaultPh` | Practical pKa at 25 °C and useful pH range. |
+| `dpka`, `pkas` | Change in pKa per °C; list of pKa values for a polyprotic acid mixed with its full salt (citrate). |
 | `mode` | `two_solids` (acid + conjugate base weighed), `acid_base_salt` (liquid acid + solid salt), `zwitterion_naoh` (acid form weighed, titrated with NaOH), `base_hcl` (base form weighed, titrated with HCl). |
 | `comp1`, `comp2` | Product **families** for the acid and base components. |
 | `titrant` | Display name of the titrant when there is no `comp2`. |
 | `stab` | Stability profile of the prepared buffer. |
+
+## Recipes (`js/recipes.js`)
+
+Concentrations in `items` (`p` product id, `c` value, `u` unit) are given at 1X. `ph: null` means no adjustment. `maxX` is the highest reasonable concentration factor. `book`, `use` and `tips` are required for display; `late` adds an ingredient after the pH, `post` after sterilisation, `then` lists the final steps. `sys` recipes compute their items from a buffer system and the chosen pH. Ingredient roles and incompatibilities live in `js/knowledge.js`, keyed by product family.
+
+## Bottle contents (`db.stocks[k].content`)
+
+Set when a solution is prepared and used for every later calculation. Bottles saved by v1.0 receive the composition the app attributed to them at the time of the upgrade.
 
 ## Contributing data
 
