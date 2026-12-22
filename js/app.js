@@ -1,9 +1,10 @@
 /*
  * BufferMaker — interface de paillasse (préparation de tampons, tubes RMN, échantillons,
  * inventaire des solutions, cahier de laboratoire).
- * Copyright (C) 2026 BridgEnzo — GPL-3.0-or-later (voir LICENSE).
+ * Copyright (C) 2026 BridgEnzo — AGPL-3.0-or-later (voir LICENSE).
  *
- * Dépend de js/products.js (BMData) et js/chem.js (BMChem), chargés avant ce fichier.
+ * Dépend de js/products.js (BMData) et js/chem.js (BMChem), chargés avant ce fichier,
+ * ainsi que de js/recipes.js (BMRecipes). L'onglet Recettes est dans js/recipes-ui.js.
  */
 const { STORAGE, STABILITY, PRODUCTS, BUFFER_SYSTEMS, META_PROFILES } = window.BMData;
 const STORE_KEY = "buffermaker_v1";
@@ -32,17 +33,13 @@ function defaultDb() {
       b5x:  { name: "Tampon",    vol: 0, maxVol: 25.0, color: "#6741d9" },
       d2o:  { name: "D₂O",       vol: 0, maxVol: 10.0, color: "#0b7f95" }
     },
-    samples: [
-      { id: 's_test_500', parentId: null, name: 'Échantillon-Test', experiment: 'Stock mère', vol_mL: 400.0, init_mL: 500.0, location: 'Congélateur -80°C', treatment: 'Brut', tubesMade: 0 },
-      { id: 's_test_4c', parentId: 's_test_500', name: 'Échantillon-Test · Aliq 4°C', experiment: 'RMN à 24h', vol_mL: 50.0, init_mL: 50.0, location: 'Chambre froide 4°C', treatment: 'Brut', tubesMade: 0 },
-      { id: 's_test_80c', parentId: 's_test_500', name: 'Échantillon-Test · Aliq -80°C', experiment: 'RMN T0', vol_mL: 50.0, init_mL: 50.0, location: 'Congélateur -80°C', treatment: 'Brut', tubesMade: 0 }
-    ],
+    samples: [],
     collapsedParents: {},
-    activeSampleId: 's_test_4c',
+    activeSampleId: null,
     expFilter: 'ALL',
     bufferSystemId: 'phosphate',
     motherCalc: {
-      vol_mL: 10, conc_M: 1.5, ph: 7.0, d2o_pct: 0,
+      vol_mL: 10, conc_M: 1.5, ph: 7.0, d2o_pct: 0, tempC: 25, titrantM: 1,
       comp1FormId: 'nah2po4_h2o', comp1Mw: 137.99,
       comp2FormId: 'na2hpo4_anh', comp2Mw: 141.96,
       dss_vol: 10, dss_mM: 100, dss_d2o_pct: 0,
@@ -72,13 +69,17 @@ function stockStabId(k) {
 }
 
 let db = defaultDb();
+let _loadError = null;   // données illisibles mises de côté au démarrage
+let _saveOk = true;      // faux dès qu'une écriture échoue (stockage plein ou bloqué)
+let _rawStore = null;
 try {
-  const raw = localStorage.getItem(STORE_KEY) || LEGACY_KEYS.map(k => localStorage.getItem(k)).find(Boolean);
+  const raw = _rawStore = localStorage.getItem(STORE_KEY) || LEGACY_KEYS.map(k => localStorage.getItem(k)).find(Boolean);
   if (raw) {
     const p = JSON.parse(raw);
     db = {
       ...defaultDb(),
       ...p,
+      stocks: defaultDb().stocks,
       collapsedParents: p.collapsedParents || {},
       params: { ...defaultDb().params, ...(p.params || {}) },
       motherCalc: { ...defaultDb().motherCalc, ...(p.motherCalc || {}) }
@@ -92,13 +93,24 @@ try {
       db.samples = p.samples.map(s => ({ experiment: '', ...s }));
     }
   }
-} catch(e) {}
+} catch(e) {
+  // Ne jamais écraser des données illisibles : on en garde une copie avant de repartir à vide.
+  _loadError = `${STORE_KEY}_illisible_${Date.now()}`;
+  try { if (_rawStore) localStorage.setItem(_loadError, _rawStore); } catch (e2) {}
+  db = defaultDb();
+}
 
 if (!BUFFER_SYSTEMS[db.bufferSystemId]) db.bufferSystemId = 'phosphate';
 ensureDb();
 
-function save() { try { localStorage.setItem(STORE_KEY, JSON.stringify(db)); } catch(e) {} }
-function num(v, fb = 0) { const n = parseFloat(String(v).replace(',', '.').trim()); return isNaN(n) ? fb : n; }
+function save() {
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(db)); _saveOk = true; }
+  catch(e) { _saveOk = false; }
+  const b = document.getElementById('save-alert');
+  if (b) b.style.display = _saveOk ? 'none' : 'block';
+  return _saveOk;
+}
+function num(v, fb = 0) { const n = parseFloat(String(v).replace(/[\s\u00a0\u202f]/g, '').replace(',', '.')); return isNaN(n) ? fb : n; }
 function getBufSys() { return BUFFER_SYSTEMS[db.bufferSystemId] || BUFFER_SYSTEMS.phosphate; }
 function getActiveSample() {
   if (!db.samples.length) { db.activeSampleId = null; return null; }
@@ -130,6 +142,18 @@ function stepsHtml(rows, rerender, btnId) {
 function staticStep(name, sub, val, color) {
   return `<div class="step static" style="--c:${color}"><div class="step-left"><div class="step-txt"><div class="step-name">${name}</div><div class="step-sub">${sub}</div></div></div><div class="step-val">${unitHtml(val)}</div></div>`;
 }
+/** Volume lisible : µL sous 1 mL, mL au-delà. */
+function fmtMl(v) { v = v || 0; return v > 0 && v < 1 ? `${+(v * 1000).toFixed(1)} µL` : `${+v.toFixed(2)} mL`; }
+/** Confirmation intégrée (window.confirm est bloqué dans certaines applis installées). */
+function askConfirm(title, lines, okLabel, onOk) {
+  document.getElementById('confirmTitle').textContent = title;
+  document.getElementById('confirmBody').innerHTML = lines.map(l => `<li>${esc(l)}</li>`).join('');
+  const ok = document.getElementById('confirmOk');
+  ok.textContent = okLabel;
+  ok.onclick = () => { closeModal('confirmModal'); onOk(); };
+  document.getElementById('confirmModal').classList.add('open');
+}
+function showAlert(el, html) { el.style.display = html ? 'block' : 'none'; el.innerHTML = html || ''; }
 function flashBtn(btn) { if (!btn) return; btn.classList.add('ok'); haptic([12, 40, 18]); setTimeout(() => btn.classList.remove('ok'), 1200); }
 
 function toggleBlock(id, btn) {
@@ -143,19 +167,40 @@ function toggleBlock(id, btn) {
 
 function closeModal(id) { document.getElementById(id).classList.remove('open'); }
 
-function go(id, btn) {
-  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-  document.querySelectorAll('.nav button').forEach(b => b.classList.toggle('active', (b.dataset.views || '').split(' ').includes(id)));
-  document.getElementById('v-' + id).classList.add('active');
-  if (id === '5x' || id === 'mothers' || id === 'products') window._lastSol = id;
-  window.scrollTo(0, 0);
+/** Navigation avec pile de retour (bouton Retour de l'écran et du téléphone). */
+const _stack = [];
+function go(id, param) {
+  const cur = window._view;
+  if (cur && (cur.id !== id || cur.p !== param)) { _stack.push({ ...cur, y: window.scrollY }); if (_stack.length > 40) _stack.shift(); try { history.pushState({ bm: 1 }, ''); } catch (e) {} }
+  if (['home', 'books', 'tools', 'know', 'journal'].includes(id) && cur && cur.id !== id) _stack.length = Math.min(_stack.length, 1);
+  show(id, param); window.scrollTo(0, 0);
+}
+function back() { const v = _stack.pop() || { id: 'home' }; show(v.id, v.p); window.scrollTo(0, v.y || 0); }
+window.addEventListener('popstate', () => {
+  const m = [...document.querySelectorAll('.modal-bg.open')].pop();
+  if (m) { closeModal(m.id); return; }
+  if (document.getElementById('guide').classList.contains('open')) { Guide.close(); return; }
+  if (_stack.length) back();
+});
+function show(id, param) {
+  window._view = { id, p: param };
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'v-' + id));
+  document.querySelectorAll('.nav button').forEach(b => { const on = b.dataset.views.split(' ').includes(id); b.classList.toggle('active', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  keepAwake(['tube', '5x', 'recipes', 'products', 'mothers'].includes(id));
+  if (id === 'home') renderHome();
   if (id === 'tube') { renderSampleSelector(); calcTube(); }
   if (id === 'samples') renderSamplesPage();
   if (id === '5x') { updateLabels(); calc5X(); }
   if (id === 'mothers') renderMothers();
+  if (id === 'recipes') renderRecipes();
   if (id === 'products') renderProducts();
   if (id === 'analyses') renderAnalyses();
   if (id === 'journal') renderJournal();
+  if (id === 'exp') renderExp(param);
+  if (id === 'settings') renderSettings();
+  document.body.classList.toggle('writing', id === 'journal' || id === 'exp');
+  renderPage(id, param);
+  onView(id);
 }
 
 function updateTopCounter() {
@@ -170,20 +215,20 @@ function renderSampleSelector() {
   if (!db.samples.length) {
     sel.innerHTML = `<option value="">Aucun échantillon disponible</option>`;
     document.getElementById('asb-vol-ml').textContent = `0.0 mL`;
-    document.getElementById('asb-tags').innerHTML = `<span class="tag">Créer un échantillon</span>`;
+    document.getElementById('asb-tags').innerHTML = `<span class="tag">Aucun échantillon</span>`;
     updateTopCounter();
     return;
   }
   sel.innerHTML = db.samples.map(s => {
     const expLabel = s.experiment ? ` [${s.experiment}]` : '';
-    return `<option value="${s.id}" ${active && s.id === active.id ? 'selected' : ''}>${s.name}${expLabel}</option>`;
+    return `<option value="${s.id}" ${active && s.id === active.id ? 'selected' : ''}>${esc(s.name)}${esc(expLabel)}</option>`;
   }).join('');
   if (active) {
-    document.getElementById('asb-vol-ml').textContent = `${active.vol_mL.toFixed(1)} mL`;
+    document.getElementById('asb-vol-ml').textContent = fmtMl(active.vol_mL);
     const loc = active.location || 'Non précisé';
     const cls = loc.includes('-80') || loc.includes('-20') ? 'frozen' : (loc.includes('4°') ? 'cold' : '');
-    const expTag = active.experiment ? `<span class="tag exp">${active.experiment}</span> ` : '';
-    document.getElementById('asb-tags').innerHTML = `${expTag}<span class="tag ${cls}">${loc}</span> <span class="tag">${active.treatment || 'Brut'}</span>${metaLine(active) ? ` <span class="tag vine">${esc(metaLine(active))}</span>` : ''}`;
+    const expTag = active.experiment ? `<span class="tag exp">${esc(active.experiment)}</span> ` : '';
+    document.getElementById('asb-tags').innerHTML = `${expTag}<span class="tag ${cls}">${esc(loc)}</span> <span class="tag">${esc(active.treatment || 'Brut')}</span>${metaLine(active) ? ` <span class="tag vine">${esc(metaLine(active))}</span>` : ''}`;
   }
   updateTopCounter();
 }
@@ -202,35 +247,18 @@ function calcTube() {
   const active = getActiveSample();
   const sys = getBufSys();
 
-  const totalH = 72;
-  const hD2o = (vD2o / V) * totalH;
-  const hBuf = Math.min(totalH - hD2o, (vBuf / V) * totalH);
-  const hMust = Math.max(0, totalH - hD2o - hBuf);
-  document.getElementById('tube-svg-d2o').setAttribute('y', 86 - hD2o);
-  document.getElementById('tube-svg-d2o').setAttribute('height', hD2o);
-  document.getElementById('tube-svg-buf').setAttribute('y', 86 - hD2o - hBuf);
-  document.getElementById('tube-svg-buf').setAttribute('height', hBuf);
-  document.getElementById('tube-svg-must').setAttribute('y', 14);
-  document.getElementById('tube-svg-must').setAttribute('height', hMust);
-  const bottomEl = document.getElementById('tube-svg-bottom');
-  if (bottomEl) bottomEl.setAttribute('fill', hD2o > 0.05 ? 'url(#gD2o)' : (hBuf > 0.05 ? 'url(#gBuf)' : 'url(#gMust)'));
+  drawTubeHero(comp, V, f);
 
-  document.getElementById('hero-must').textContent = `${vMust.toFixed(0)} µL (${((vMust/V)*100).toFixed(0)}%)`;
-  document.getElementById('hero-buf-lbl').textContent = sys.shortName;
-  document.getElementById('hero-buf').textContent = `${db.params.finPhos} mM`;
-  document.getElementById('hero-add').textContent = `${db.params.finDss} · ${db.params.finNan3} mM`;
-  document.getElementById('hero-add-lbl').textContent = `${refName()} · NaN₃`;
-  document.getElementById('hero-vol').textContent = `${V} µL`;
-  [['tube-grad-1', V], ['tube-grad-2', V * 2 / 3], ['tube-grad-3', V / 3]].forEach(([id, v]) => { const el = document.getElementById(id); if (el) el.textContent = Math.round(v); });
-
+  const mism = bottleMismatch();
   let warn = '';
-  if (vMust <= 0) warn = `Facteur ${f}X trop faible.`;
-  else if (active && vMust > active.vol_mL * 1000) warn = `Volume insuffisant (${active.vol_mL.toFixed(2)} mL restants).`;
+  if (mism) warn = mism;
+  else if (vMust <= 0) warn = `Facteur ${f}X trop faible.`;
+  else if (active && vMust > active.vol_mL * 1000) warn = `Échantillon insuffisant (reste ${fmtMl(active.vol_mL)}).`;
   else if (stockStatus('b5x').state === 'expired') warn = `Tampon ${f}X périmé (${fmtDate(stockExpiry('b5x'))}) — préparer un nouveau lot.`;
   else if (vD2o > 0.05 && stockStatus('d2o').state === 'expired') warn = `D₂O périmé (${fmtDate(stockExpiry('d2o'))}) — ouvrir un nouveau flacon.`;
+  else if (finalD2oPct > (db.params.tubeD2oPct != null ? db.params.tubeD2oPct : 10) + 0.05) warn = `Le tampon apporte déjà ${finalD2oPct.toFixed(1)} % de D₂O, plus que les ${db.params.tubeD2oPct} % visés.`;
   const wEl = document.getElementById('tube-warn');
-  wEl.style.display = warn ? 'block' : 'none';
-  wEl.textContent = warn;
+  showAlert(wEl, warn ? esc(warn) + (mism ? '<button class="alert-btn" onclick="applyBottleToTube()">Reprendre les valeurs du flacon</button>' : '') : '');
 
   const bufSub = bufD2oPct > 0
     ? `Contient ${bufD2oPct}% D₂O (${vD2oFromBuf.toFixed(0)} µL) · Stock ${(db.stocks.b5x.vol || 0).toFixed(1)} mL${stockXpSub('b5x')}`
@@ -244,12 +272,62 @@ function calcTube() {
     rows.push({ k: 'td2o', name: 'D₂O 99.9%', sub: `Complément (${finalD2oPct.toFixed(1)}% final) · Stock ${(db.stocks.d2o.vol || 0).toFixed(1)} mL${stockXpSub('d2o')}`, val: `${vD2o.toFixed(1)} µL`, color: 'var(--d2o)' });
   }
 
+  window._tubeRows = rows;
   document.getElementById('tube-steps').innerHTML = stepsHtml(rows, 'calcTube', 'btn-tube-done');
 
   window._tube = { V, f, sys, vBuf, vMust, vD2o, vD2oFromBuf, bufD2oPct, finalD2oPct };
 }
 
+/** Écart entre les réglages et ce que contient réellement le flacon de tampon nX ('' si cohérent). */
+function bottleMismatch() {
+  const s = db.stocks.b5x, c = s.content;
+  if (!c || !((s.vol || 0) > 0)) return '';
+  const f = db.params.factor, off = (a, b) => Math.abs(a - b) > 0.01 * Math.max(a, b, 0.01);
+  const has = `Le flacon contient ${contentLabel('b5x')}`;
+  if (c.systemId !== db.bufferSystemId) return `${has}, pas du ${getBufSys().shortName}.`;
+  if (off(db.params.finPhos * f, c.phos_mM)) return `${has} : vos réglages demandent ${+(db.params.finPhos * f).toFixed(1)} mM.`;
+  if (off(db.params.finDss * f, c.dss_mM) || off(db.params.finNan3 * f, c.nan3_mM)) return `${has} avec ${c.ref} ${c.dss_mM} mM et NaN₃ ${c.nan3_mM} mM : réglages différents.`;
+  if (off(db.params.bufD2oPct || 0, c.d2oPct || 0)) return `${has} : le taux de D₂O du tampon ne correspond pas.`;
+  return '';
+}
+function applyBottleToTube() {
+  const c = db.stocks.b5x.content;
+  if (!c) return;
+  const r = v => +v.toFixed(4);
+  if (BUFFER_SYSTEMS[c.systemId] && c.systemId !== db.bufferSystemId) setBufferSystemPlan(c.systemId, c.ph);
+  Object.assign(db.params, { factor: c.factor, finPhos: r(c.phos_mM / c.factor), finDss: r(c.dss_mM / c.factor), finNan3: r(c.nan3_mM / c.factor), bufD2oPct: c.d2oPct || 0 });
+  if (c.refId && productById(c.refId)) db.motherCalc.refProductId = c.refId;
+  db.checked = {}; haptic(12);
+  save(); syncInputsFromDb(); updateLabels(); calcTube(); calc5X();
+  toast('Réglages alignés sur le flacon');
+}
+/** Vérifie avant de valider ; ce qui est impossible bloque, ce qui est douteux se confirme et se note au cahier. */
 function finishTube() {
+  calcTube();
+  const t = window._tube, active = getActiveSample();
+  const stop = !active ? 'Créez d’abord un échantillon' : bottleMismatch() ? 'Réglages différents du flacon de tampon' : t.vMust <= 0 ? 'Plus de place pour l’échantillon : augmentez le facteur' : '';
+  if (stop) { toast(stop); return; }
+  const pb = [];
+  if (t.vMust / 1000 > active.vol_mL + 1e-6) pb.push(`Échantillon : il faut ${fmtMl(t.vMust / 1000)}, reste ${fmtMl(active.vol_mL)}`);
+  pb.push(...stockProblems([['b5x', t.vBuf / 1000], ['d2o', t.vD2o / 1000]]));
+  if (pb.length) askConfirm('Enregistrer malgré tout ?', pb, 'Enregistrer ce tube', () => commitTube(pb));
+  else commitTube([]);
+}
+/** Problèmes de stock (manque, péremption) pour une liste [flacon, volume mL]. */
+function stockProblems(needs) {
+  const out = [];
+  needs.forEach(([k, v]) => {
+    if (!(v > 0.00005)) return;
+    const have = db.stocks[k].vol || 0;
+    if (v > have * 1.005 + 1e-6) out.push(`${stockName(k)} : il faut ${fmtMl(v)}, reste ${fmtMl(have)}`);
+    if (have > 0 && stockStatus(k).state === 'expired') out.push(`${stockName(k)} périmé depuis le ${fmtDate(stockExpiry(k))}`);
+  });
+  return out;
+}
+function problemNote(pb) { return pb.length ? `\n⚠ Validé malgré : ${pb.join(' ; ')}` : ''; }
+function takeStock(k, mL) { const s = db.stocks[k]; s.vol = Math.max(0, +((s.vol || 0) - mL).toFixed(4)); }
+
+function commitTube(problems) {
   const snap = JSON.stringify(db);
   const f = db.params.factor || 5;
   const vBuf_mL = ((db.params.tubeVolUl || 600) / f) / 1000;
@@ -257,14 +335,12 @@ function finishTube() {
   const vD2o_mL = window._tube ? window._tube.vD2o / 1000 : 0.06;
   const active = getActiveSample();
   if (active) {
-    active.vol_mL = Math.max(0, +(active.vol_mL - vMust_mL).toFixed(3));
+    active.vol_mL = Math.max(0, +(active.vol_mL - vMust_mL).toFixed(4));
     active.tubesMade = (active.tubesMade || 0) + 1;
   }
-  db.stocks.b5x.vol = Math.max(0, +((db.stocks.b5x.vol || 0) - vBuf_mL).toFixed(3));
-  if (vD2o_mL > 0) {
-    db.stocks.d2o.vol = Math.max(0, +((db.stocks.d2o.vol || 0) - vD2o_mL).toFixed(3));
-  }
-  const rec = createTubeRecord(active, f);
+  takeStock('b5x', vBuf_mL);
+  takeStock('d2o', vD2o_mL);
+  const rec = createTubeRecord(active, f, problemNote(problems));
   db.checked = {};
   save(); renderSampleSelector(); calcTube();
   const btn = document.getElementById('btn-tube-done');
@@ -275,114 +351,6 @@ function finishTube() {
 }
 
 // ==================== 2. ÉCHANTILLONS ====================
-function toggleParentStack(parentId, ev) {
-  if (ev) ev.stopPropagation();
-  db.collapsedParents[parentId] = !db.collapsedParents[parentId];
-  save();
-  renderSamplesPage();
-}
-
-function renderSampleCardHtml(s, active, isChild, childrenCount) {
-  const isAct = active && s.id === active.id;
-  const cap = Math.max(s.init_mL || 0, s.vol_mL, 0.01);
-  const pct = Math.max(0, Math.min(100, Math.round((s.vol_mL / cap) * 100)));
-  const isCollapsed = !!db.collapsedParents[s.id];
-
-  const expTag = s.experiment ? `<span class="tag exp">${s.experiment}</span>` : '';
-  const stackBtn = childrenCount > 0
-    ? `<button class="stack-btn" onclick="toggleParentStack('${s.id}', event)">${isCollapsed ? `▸ ${childrenCount} aliquote${childrenCount > 1 ? 's' : ''}` : `▾ Masquer (${childrenCount})`}</button>`
-    : '';
-  const line2 = (expTag || stackBtn) ? `<div class="smp-exp-line">${expTag}${stackBtn}</div>` : '';
-
-  // Tube Falcon : intérieur de y=6 à y=42 (36 unités)
-  const cid = 'fc_' + String(s.id).replace(/[^a-zA-Z0-9_-]/g, '');
-  const lh = pct * 0.36;
-  const ly = 42 - lh;
-  return `
-    <div class="smp-card ${isAct ? 'active' : ''} ${isChild ? 'child' : ''}">
-      <div class="smp-left" onclick="haptic();db.activeSampleId='${s.id}';save();renderSamplesPage();">
-        <svg width="26" height="48" viewBox="0 0 24 44" style="flex-shrink:0;overflow:visible;">
-          <defs><clipPath id="${cid}"><path d="M5 6 L19 6 L19 32 L13.2 41.6 Q12 43 10.8 41.6 L5 32 Z"/></clipPath></defs>
-          <rect x="3.5" y="0.5" width="17" height="5.5" rx="1.4" fill="${isChild ? '#1c64d6' : '#3a3d44'}"/>
-          <path d="M5 6 L19 6 L19 32 L13.2 41.6 Q12 43 10.8 41.6 L5 32 Z" fill="#f6f7f8"/>
-          <g clip-path="url(#${cid})">
-            <rect x="4" y="${ly}" width="16" height="${lh + 2}" style="fill:var(--must);opacity:.78"/>
-            ${pct > 2 ? `<path d="M4 ${ly - 0.6} Q12 ${ly + 1.2} 20 ${ly - 0.6} L20 ${ly + 0.4} L4 ${ly + 0.4} Z" style="fill:var(--must);opacity:.78"/>` : ''}
-          </g>
-          <g stroke="#a9adb4" stroke-width=".4"><line x1="15" y1="12" x2="18" y2="12"/><line x1="16.5" y1="17" x2="18" y2="17"/><line x1="15" y1="22" x2="18" y2="22"/><line x1="16.5" y1="27" x2="18" y2="27"/></g>
-          <path d="M5 6 L19 6 L19 32 L13.2 41.6 Q12 43 10.8 41.6 L5 32 Z" fill="none" stroke="#8f949c" stroke-width=".9"/>
-          <rect x="6.6" y="8" width="1.4" height="22" rx=".7" fill="#fff" opacity=".65"/>
-        </svg>
-        <div style="min-width:0;">
-          <div class="smp-title">${s.name}</div>
-          ${line2}
-          ${metaLine(s) ? `<div class="smp-vine">${esc(metaLine(s))}</div>` : ''}
-          <div class="smp-meta">${s.location || '—'} · ${s.treatment || 'Brut'} · ${s.tubesMade} tube${s.tubesMade > 1 ? 's' : ''}</div>
-        </div>
-      </div>
-      <div class="smp-right">
-        <span class="vol-badge">${s.vol_mL.toFixed(1)}<small>mL</small></span>
-        <div class="smp-btns">
-          <button class="btn-ghost" onclick="openAliquotModal('${s.id}')">Aliquoter</button>
-          <button class="btn-ghost icon" aria-label="Modifier" onclick="openEditSampleModal('${s.id}')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 2.5l3 3L6 13H3v-3z"/></svg></button>
-          <button class="btn-ghost icon del" aria-label="Supprimer" onclick="openDeleteSampleModal('${s.id}')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderSamplesPage() {
-  const totalVol = db.samples.reduce((a, s) => a + s.vol_mL, 0);
-  document.getElementById('stat-smp-count').textContent = db.samples.length;
-  document.getElementById('stat-smp-vol').textContent = `${totalVol.toFixed(0)} mL`;
-  updateTopCounter();
-
-  const exps = [...new Set(db.samples.map(s => (s.experiment || '').trim()).filter(Boolean))];
-  if (db.expFilter !== 'ALL' && !exps.includes(db.expFilter)) db.expFilter = 'ALL';
-  const filterBar = document.getElementById('exp-filter-bar');
-  if (exps.length) {
-    filterBar.style.display = 'flex';
-    filterBar.innerHTML = [
-      `<button class="exp-chip ${db.expFilter === 'ALL' ? 'active' : ''}" onclick="db.expFilter='ALL';renderSamplesPage()">Tous (${db.samples.length})</button>`,
-      ...exps.map(e => {
-        const cnt = db.samples.filter(s => (s.experiment || '').trim() === e).length;
-        const safeE = e.replace(/'/g, "\\'");
-        return `<button class="exp-chip ${db.expFilter === e ? 'active' : ''}" onclick="db.expFilter='${safeE}';renderSamplesPage()">${e} (${cnt})</button>`;
-      })
-    ].join('');
-  } else {
-    filterBar.style.display = 'none';
-  }
-
-  const active = getActiveSample();
-  if (!db.samples.length) {
-    document.getElementById('samples-list').innerHTML = `<div class="empty-state">Aucun échantillon. Appuyez sur <strong>+ Nouveau</strong> pour en créer un.</div>`;
-    return;
-  }
-
-  const q = (window._smpQuery || '').toLowerCase().trim();
-  if (db.expFilter !== 'ALL' || q) {
-    const filtered = db.samples.filter(s => (db.expFilter === 'ALL' || (s.experiment || '').trim() === db.expFilter) && (!q || sampleHaystack(s).includes(q)));
-    document.getElementById('samples-list').innerHTML = filtered.length
-      ? filtered.map(s => renderSampleCardHtml(s, active, false, 0)).join('')
-      : `<div class="empty-state">Aucun échantillon ne correspond.</div>`;
-    return;
-  }
-
-  const roots = db.samples.filter(s => !s.parentId || !db.samples.some(p => p.id === s.parentId));
-  document.getElementById('samples-list').innerHTML = roots.map(root => {
-    const children = db.samples.filter(c => c.parentId === root.id);
-    const isCollapsed = !!db.collapsedParents[root.id];
-    const hasStack = children.length > 0 && isCollapsed;
-    const rootHtml = renderSampleCardHtml(root, active, false, children.length);
-    const childrenHtml = (!isCollapsed && children.length > 0)
-      ? children.map(c => renderSampleCardHtml(c, active, true, 0)).join('')
-      : '';
-    return `<div class="smp-group ${hasStack ? 'has-stack' : ''}">${rootHtml}${childrenHtml}</div>`;
-  }).join('');
-}
-
 function addNewSample() {
   const name = document.getElementById('new-smp-name').value.trim() || `Échantillon ${db.samples.length + 1}`;
   const vol = Math.max(0, num(document.getElementById('new-smp-vol').value, 500));
@@ -397,7 +365,7 @@ function addNewSample() {
   db.activeSampleId = id;
   document.getElementById('new-smp-name').value = '';
   document.getElementById('new-smp-exp').value = '';
-  document.getElementById('new-smp-box').classList.remove('open');
+  closeModal('newSampleModal');
   save(); renderSamplesPage();
 }
 
@@ -421,7 +389,7 @@ function updateAliqPreview() {
   const vol = Math.max(0, num(document.getElementById('aliq-vol').value, 0));
   const qty = Math.max(1, parseInt(document.getElementById('aliq-qty').value, 10) || 1);
   const tot = vol * qty;
-  document.getElementById('aliq-preview').textContent = `Prélèvement : ${tot.toFixed(1)} mL / ${p.vol_mL.toFixed(1)} mL`;
+  document.getElementById('aliq-preview').textContent = `Prélèvement : ${fmtMl(tot)} / ${fmtMl(p.vol_mL)}`;
   const w = document.getElementById('aliq-warn');
   if (tot > p.vol_mL + 0.001) { w.style.display = 'block'; w.textContent = 'Volume insuffisant.'; }
   else w.style.display = 'none';
@@ -430,9 +398,10 @@ function updateAliqPreview() {
 function confirmAliquot() {
   const p = db.samples.find(x => x.id === window._aliqParentId);
   if (!p) return;
-  const vol = Math.max(0.01, num(document.getElementById('aliq-vol').value, 0));
+  const vol = num(document.getElementById('aliq-vol').value, 0);
+  if (!(vol > 0)) { toast('Volume par aliquote requis'); return; }
   const qty = Math.max(1, parseInt(document.getElementById('aliq-qty').value, 10) || 1);
-  if (vol * qty > p.vol_mL + 0.001) return;
+  if (vol * qty > p.vol_mL + 0.001) { toast('Volume insuffisant'); return; }
   const exp = document.getElementById('aliq-exp').value.trim();
   const loc = document.getElementById('aliq-loc').value.trim() || p.location;
   const treat = document.getElementById('aliq-treat').value.trim() || p.treatment;
@@ -449,7 +418,7 @@ function confirmAliquot() {
     });
     db.activeSampleId = newId;
   }
-  logEvent('aliquot', `${qty} aliquote${qty > 1 ? 's' : ''} de ${vol} mL prélevée${qty > 1 ? 's' : ''} sur ${p.name} → ${loc}${exp ? ` [${exp}]` : ''} (reste ${p.vol_mL.toFixed(1)} mL)`, p.id);
+  logEvent('aliquot', `${qty} aliquote${qty > 1 ? 's' : ''} de ${vol} mL prélevée${qty > 1 ? 's' : ''} sur ${p.name} → ${loc}${exp ? ` [${exp}]` : ''} (reste ${fmtMl(p.vol_mL)})`, p.id);
   save(); closeModal('aliquotModal'); renderSamplesPage();
 }
 
@@ -482,7 +451,7 @@ function saveSampleEdit() {
   s.treatment = document.getElementById('edit-smp-treat').value.trim();
   Object.assign(s, readMeta('edit-smp'));
   logEvent('edit', `Échantillon modifié : ${s.name} — ${s.vol_mL} mL${metaLine(s) ? ` · ${metaLine(s)}` : ''}`, s.id);
-  save(); closeModal('editSampleModal'); renderSamplesPage();
+  save(); closeModal('editSampleModal'); renderSamplesPage(); renderHome();
 }
 
 function openDeleteSampleModal(id) {
@@ -515,7 +484,7 @@ function updateLabels() {
   const sys = getBufSys();
   const d2oTxt = (db.params.bufD2oPct || 0) > 0 ? ` · ${db.params.bufD2oPct}% D₂O` : '';
   document.getElementById('lbl-tube-buf-in').textContent = `${sys.shortName} final (mM)`;
-  document.getElementById('buf-card-title').textContent = `Préparation Tampon ${sys.shortName} ${f}X${d2oTxt}`;
+  document.getElementById('buf-card-title').textContent = `${sys.shortName} ${f}X${d2oTxt}`;
   document.getElementById('lbl-b-phos').textContent = `${sys.shortName} ${f}X`;
   document.getElementById('lbl-b-dss').textContent = `${refName()} ${f}X`;
   document.getElementById('lbl-fin-dss').textContent = `${refName()} final (mM)`;
@@ -573,7 +542,9 @@ function calc5X() {
   const f = db.params.factor || 5;
   const V_mL = num(document.getElementById('vol5x').value, 10);
   const sys = getBufSys();
-  const mother_mM = (db.motherCalc.conc_M || 1.5) * 1000;
+  // Concentrations réellement en flacon (et non les champs de la prochaine préparation).
+  const cP = contentOf('phos'), cD = contentOf('dss'), cN = contentOf('nan3');
+  const mother_mM = cP.conc_mM;
   const bufD2oPct = Math.max(0, Math.min(100, db.params.bufD2oPct || 0));
   document.getElementById('stock5xDirect').value = (db.stocks.b5x.vol || 0).toFixed(1);
 
@@ -587,27 +558,23 @@ function calc5X() {
   document.getElementById('val-b-stock').textContent = `${(db.stocks.b5x.vol || 0).toFixed(1)} mL`;
 
   const vPhos = (sPhos / mother_mM) * V_mL;
-  const vDss = (sDss / (db.motherCalc.dss_mM || 100)) * V_mL;
-  const vNan3 = (sNan3 / (db.motherCalc.nan3_mM || 100)) * V_mL;
+  const vDss = (sDss / cD.conc_mM) * V_mL;
+  const vNan3 = (sNan3 / cN.conc_mM) * V_mL;
   const vD2o = (bufD2oPct / 100) * V_mL;
   const vH2o = V_mL - (vPhos + vDss + vNan3 + vD2o);
 
-  const svgD2o = document.getElementById('b5x-svg-d2o');
-  if (svgD2o) {
-    const hD2o = Math.min(44, (bufD2oPct / 100) * 44);
-    svgD2o.setAttribute('y', 82 - hD2o);
-    svgD2o.setAttribute('height', hD2o);
-  }
-
   const wEl = document.getElementById('buf-warn');
-  if (vH2o < -0.001) {
+  const block = cP.systemId !== sys.id ? `Le flacon mère contient du ${BUFFER_SYSTEMS[cP.systemId].shortName}, pas du ${sys.shortName}. Videz-le dans Réactifs ou changez de système.`
+    : cD.refId !== refProduct().id && vDss > 0 ? `Le flacon de référence contient ${cD.name}, pas ${refName()}.` : '';
+  if (block) showAlert(wEl, esc(block));
+  else if (vH2o < -0.001) {
     wEl.style.display = 'block';
     const maxD2oPct = Math.max(0, ((V_mL - (vPhos + vDss + vNan3)) / V_mL) * 100);
     wEl.textContent = `Volume (${(vPhos+vDss+vNan3+vD2o).toFixed(2)} mL) > ${V_mL} mL (max ${maxD2oPct.toFixed(0)}% D₂O avec ces solutions mères).`;
   } else wEl.style.display = 'none';
 
   // Péremption du futur lot : durée de vie propre du tampon, plafonnée par celles des mères utilisées.
-  const ingr = ['phos', 'dss', 'nan3'].concat(vD2o > 0.0001 ? ['d2o'] : []);
+  const ingr = [['phos', vPhos], ['dss', vDss], ['nan3', vNan3], ['d2o', vD2o]].filter(x => x[1] > 0.0001).map(x => x[0]);
   const ownXp = BMChem.expiryFrom(now(), BMChem.shelfLifeDays(stabProfile(sys.stab), db.params.bufStorage));
   const xpPlanned = ownXp == null ? null : BMChem.earliest(ownXp, ingr.map(stockExpiry));
   const expiredIngr = ingr.filter(k => stockStatus(k).state === 'expired');
@@ -626,12 +593,14 @@ function calc5X() {
       : `${fmtDate(xpPlanned)}${limiting ? `<small>limité par ${esc(stockName(limiting))}</small>` : ''}${unknownIngr.length ? `<small>⚠ date inconnue : ${unknownIngr.map(stockName).map(esc).join(', ')}</small>` : ''}`;
   }
 
-  const fmt = mL => mL < 1 ? `${(mL * 1000).toFixed(0)} µL` : `${mL.toFixed(2)} mL`;
+  const az = document.getElementById('buf-azide');
+  if (az) az.innerHTML = vNan3 > 0 ? azideHtml(cP.ph) : '';
+  const fmt = mL => mL < 1 ? `${(mL * 1000).toFixed(mL < 0.1 ? 1 : 0)} µL` : `${mL.toFixed(2)} mL`;
   const rows = [
-    { k: 'm_phos', name: `${sys.shortName} ${db.motherCalc.conc_M} M`, sub: `Stock ${(db.stocks.phos.vol || 0).toFixed(1)} mL${stockXpSub('phos')}`, val: fmt(vPhos), color: 'var(--phos)' },
-    { k: 'm_dss',  name: `${refName()} ${db.motherCalc.dss_mM} mM`, sub: `Stock ${(db.stocks.dss.vol || 0).toFixed(1)} mL${stockXpSub('dss')}`, val: fmt(vDss), color: 'var(--dss)' },
-    { k: 'm_nan3', name: `NaN₃ ${db.motherCalc.nan3_mM} mM`, sub: `Stock ${(db.stocks.nan3.vol || 0).toFixed(1)} mL${stockXpSub('nan3')}`, val: fmt(vNan3), color: 'var(--nan3)' }
-  ];
+    { k: 'm_phos', name: `${BUFFER_SYSTEMS[cP.systemId].shortName} ${+(cP.conc_mM / 1000).toFixed(4)} M`, sub: `Stock ${(db.stocks.phos.vol || 0).toFixed(1)} mL${stockXpSub('phos')}`, val: fmt(vPhos), color: 'var(--phos)' },
+    { k: 'm_dss',  name: `${esc(cD.name)} ${cD.conc_mM} mM`, sub: `Stock ${(db.stocks.dss.vol || 0).toFixed(1)} mL${stockXpSub('dss')}`, val: fmt(vDss), color: 'var(--dss)' },
+    { k: 'm_nan3', name: `NaN₃ ${cN.conc_mM} mM`, sub: `Stock ${(db.stocks.nan3.vol || 0).toFixed(1)} mL${stockXpSub('nan3')}`, val: fmt(vNan3), color: 'var(--nan3)' }
+  ].filter(r => ({ m_dss: vDss, m_nan3: vNan3 }[r.k] !== 0));
   if (vD2o > 0.0001) {
     rows.push({ k: 'm_d2o', name: `D₂O 99.9% (${bufD2oPct}%)`, sub: `Stock ${(db.stocks.d2o.vol || 0).toFixed(1)} mL${stockXpSub('d2o')}`, val: fmt(vD2o), color: 'var(--d2o)' });
   }
@@ -639,36 +608,48 @@ function calc5X() {
     rows.push({ k: 'm_h2o', name: 'H₂O Milli-Q', sub: 'Complément q.s.p.', val: fmt(Math.max(0, vH2o)), color: 'var(--water)' });
   }
 
+  window._5xRows = rows;
   document.getElementById('steps-5x').innerHTML = stepsHtml(rows, 'calc5X', 'btn-5x-done');
 
-  window._5x = { f, sys, mother_mM, V_mL, sPhos, sDss, sNan3, bufD2oPct, vPhos, vDss, vNan3, vD2o, vH2o, ingr, xpPlanned, ownXp };
+  draw5xHero(cP, sPhos, V_mL, f);
+  window._5x = { f, sys, mother_mM, V_mL, sPhos, sDss, sNan3, bufD2oPct, vPhos, vDss, vNan3, vD2o, vH2o, ingr, xpPlanned, ownXp, block, ph: cP.ph };
 }
 
 function finish5X() {
-  if (!window._5x) return;
+  calc5X();
+  const b = window._5x;
+  if (!b) return;
+  const next = plannedContent('b5x'), cur = db.stocks.b5x.content;
+  const stop = b.block ? 'Mauvais flacon mère' : !(b.V_mL > 0) ? 'Volume requis' : b.vH2o < -0.001 ? 'Solutions mères trop diluées pour ce tampon' : b.ownXp == null ? 'Choisir une conservation compatible'
+    : (db.stocks.b5x.vol || 0) > 0 && !sameContent('b5x', cur, next) ? `Le flacon contient encore ${contentLabel('b5x')} : videz-le d’abord (Réactifs)` : '';
+  if (stop) { toast(stop); return; }
+  const pb = stockProblems([['phos', b.vPhos], ['dss', b.vDss], ['nan3', b.vNan3], ['d2o', b.vD2o]]);
+  if (b.vNan3 > 0 && BMChem.hn3Fraction(b.ph) > HN3_WARN) pb.push(azideText(b.ph));
+  if (pb.length) askConfirm('Enregistrer malgré tout ?', pb, 'Enregistrer ce tampon', () => commit5X(pb, next));
+  else commit5X([], next);
+}
+function commit5X(problems, content) {
   const snap = JSON.stringify(db);
   const { V_mL, vPhos, vDss, vNan3, vD2o } = window._5x;
-  db.stocks.phos.vol = Math.max(0, +((db.stocks.phos.vol || 0) - vPhos).toFixed(2));
-  db.stocks.dss.vol = Math.max(0, +((db.stocks.dss.vol || 0) - vDss).toFixed(2));
-  db.stocks.nan3.vol = Math.max(0, +((db.stocks.nan3.vol || 0) - vNan3).toFixed(2));
-  if (vD2o > 0) {
-    db.stocks.d2o.vol = Math.max(0, +((db.stocks.d2o.vol || 0) - vD2o).toFixed(2));
-  }
+  const motherPh = contentOf('phos').ph, motherM = +(contentOf('phos').conc_mM / 1000).toFixed(4);
+  takeStock('phos', vPhos); takeStock('dss', vDss); takeStock('nan3', vNan3); takeStock('d2o', vD2o);
   const b5 = window._5x;
   const lot = nextLot(`T${b5.f}X`);
   db.stocks.b5x.storage = db.params.bufStorage;
   const mLots = b5.ingr.map(k => db.stocks[k].lot ? `${stockName(k)} ${db.stocks[k].lot}` : null).filter(Boolean);
-  const mixed = refillStock('b5x', V_mL, b5.ownXp == null ? now() : b5.xpPlanned, lot);
-  logEvent('buffer', `Tampon ${b5.sys.shortName} ${b5.f}X préparé (lot ${lot}) : ${V_mL} mL — ${b5.sPhos} mM, ${refName()} ${b5.sDss} mM, NaN₃ ${b5.sNan3} mM${b5.bufD2oPct ? `, ${b5.bufD2oPct}% D₂O` : ''} (mère ${db.motherCalc.conc_M} M, pH ${db.motherCalc.ph})` +
+  const mixed = refillStock('b5x', V_mL, b5.xpPlanned, lot);
+  db.stocks.b5x.content = content;
+  logEvent('buffer', `Tampon ${b5.sys.shortName} ${b5.f}X préparé (lot ${lot}) : ${V_mL} mL — ${b5.sPhos} mM, ${refName()} ${b5.sDss} mM, NaN₃ ${b5.sNan3} mM${b5.bufD2oPct ? `, ${b5.bufD2oPct}% D₂O` : ''} (mère ${motherM} M, pH ${motherPh})` +
     `\nConservation ${storageLbl(db.params.bufStorage)} · ${b5.xpPlanned != null ? `péremption ${fmtDate(b5.xpPlanned)}` : 'péremption inconnue'}` +
     (mLots.length ? `\nMères : ${mLots.join(' · ')}` : '') +
-    (mixed ? '\n⚠ Ajouté à un reste : péremption la plus proche conservée' : ''));
+    (mixed ? '\n⚠ Ajouté à un reste : péremption la plus proche conservée' : '') + problemNote(problems), null, { v: { s: 'bottle', n: `RMN ${b5.f}X`, ph: motherPh } });
   db.checked = {};
   save(); calc5X();
   const btn = document.getElementById('btn-5x-done');
   btn.textContent = `✓ +${V_mL} mL enregistrés`;
   flashBtn(btn);
   toast(`Tampon +${V_mL} mL enregistré`, () => restoreSnapshot(snap, 'Préparation annulée'));
+  shelve('b5x');
   setTimeout(() => btn.textContent = "Valider & déduire des mères", 1200);
 }
 
@@ -676,9 +657,13 @@ function finish5X() {
 function setStockDirect(k, valStr) {
   const v = num(valStr, NaN);
   if (!isNaN(v) && v >= 0 && db.stocks[k]) {
+    const old = db.stocks[k].vol || 0;
+    if (Math.abs(v - old) < 1e-6) return;
+    if (!(old > 0)) db.stocks[k].content = plannedContent(k);
     db.stocks[k].vol = v;
     if (v > db.stocks[k].maxVol) db.stocks[k].maxVol = v;
-    save();
+    logEvent('edit', `Stock corrigé : ${stockName(k)} ${fmtMl(old)} → ${fmtMl(v)}`);
+    save(); renderMothers(); calc5X(); calcTube();
   }
 }
 
@@ -694,10 +679,10 @@ function setStockMax(k, valStr) {
 function renderMothers() {
   const sys = getBufSys();
   const items = [
-    { k: 'phos', name: sys.shortName, conc: `${db.motherCalc.conc_M} M` },
-    { k: 'dss',  name: refName(), conc: `${db.motherCalc.dss_mM} mM` },
-    { k: 'nan3', name: 'NaN₃', conc: `${db.motherCalc.nan3_mM} mM` },
-    { k: 'b5x',  name: `Tampon ${db.params.factor}X`, conc: `${db.params.finPhos * db.params.factor} mM` },
+    { k: 'phos', name: BUFFER_SYSTEMS[contentOf('phos').systemId].shortName, conc: `${+(contentOf('phos').conc_mM / 1000).toFixed(4)} M · pH ${contentOf('phos').ph}` },
+    { k: 'dss',  name: esc(contentOf('dss').name), conc: `${contentOf('dss').conc_mM} mM` },
+    { k: 'nan3', name: 'NaN₃', conc: `${contentOf('nan3').conc_mM} mM` },
+    { k: 'b5x',  name: `Tampon ${contentOf('b5x').factor}X`, conc: `${BUFFER_SYSTEMS[contentOf('b5x').systemId].shortName} ${contentOf('b5x').phos_mM} mM` },
     { k: 'd2o',  name: 'D₂O', conc: '99.9%' }
   ];
 
@@ -709,52 +694,72 @@ function renderMothers() {
     const sel = db.selectedMother === it.k ? 'selected' : '';
     const low = pct < 15 ? 'low' : '';
     const xpCls = stockStatus(it.k).state === 'expired' ? 'expired' : '';
-    // Fiole : intérieur y=11..46.5 (35.5 unités)
-    const lh = pct * 0.355;
-    const ly = 46.5 - lh;
-    const cid = 'vc_' + it.k;
     return `
       <div class="vial-card ${sel} ${low} ${xpCls}" onclick="haptic();db.selectedMother='${it.k}';save();renderMothers()">
-        <svg width="34" height="57" viewBox="0 0 30 50">
-          <defs>
-            <clipPath id="${cid}"><rect x="5.7" y="10.7" width="18.6" height="36.6" rx="3.3"/></clipPath>
-            <linearGradient id="${cid}g" x1="0" x2="1"><stop offset="0" stop-color="${s.color}" stop-opacity=".85"/><stop offset=".4" stop-color="${s.color}" stop-opacity=".5"/><stop offset="1" stop-color="${s.color}" stop-opacity=".9"/></linearGradient>
-          </defs>
-          <rect x="8" y="1" width="14" height="6.5" rx="1.6" fill="${s.color}"/>
-          <rect x="8" y="5.8" width="14" height="1.1" fill="#000" opacity=".22"/>
-          <rect x="9.2" y="1.8" width="1.2" height="4" rx=".6" fill="#fff" opacity=".35"/>
-          <rect x="10" y="7.5" width="10" height="3" fill="#eef0f2" stroke="#9aa0a8" stroke-width=".6"/>
-          <rect x="5" y="10" width="20" height="38" rx="4" fill="#f6f7f8"/>
-          <g clip-path="url(#${cid})">
-            <rect x="5" y="${ly}" width="20" height="${lh + 2}" fill="url(#${cid}g)"/>
-            ${pct > 2 && pct < 99 ? `<path d="M5 ${ly - 0.7} Q15 ${ly + 1.3} 25 ${ly - 0.7} L25 ${ly + 0.5} L5 ${ly + 0.5} Z" fill="url(#${cid}g)"/><path d="M5.7 ${ly - 0.5} Q15 ${ly + 1.2} 24.3 ${ly - 0.5}" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width=".5"/>` : ''}
-          </g>
-          <g stroke="#a9adb4" stroke-width=".4"><line x1="19" y1="18" x2="23" y2="18"/><line x1="21" y1="25" x2="23" y2="25"/><line x1="19" y1="32" x2="23" y2="32"/><line x1="21" y1="39" x2="23" y2="39"/></g>
-          <rect x="5" y="10" width="20" height="38" rx="4" fill="none" stroke="#8f949c" stroke-width=".9"/>
-          <rect x="7.4" y="13" width="1.8" height="31" rx=".9" fill="#fff" opacity=".6"/>
-        </svg>
+        <canvas width="92" height="136" data-glass="bottle" data-stock="${it.k}"></canvas>
         <div class="vial-name">${it.name}</div>
-        <div class="vial-vol" style="color:${s.color}">${vol.toFixed(1)} mL</div>
+        <div class="vial-vol">${vol.toFixed(1)} mL</div>
         <div class="vial-conc">${it.conc}</div>
-        <div class="vial-meter"><i style="width:${pct}%;background:${s.color}"></i></div>
         ${vol > 0 ? expiryBadge(s.expiresAt) : `<span class="xp none">vide</span>`}
       </div>
     `;
   }).join('');
 
+  paintGlass(document.getElementById('flacon-grid'));
   renderPrepCard();
 }
 
+// ---------- Contenu réel des flacons ----------
+// `content` est figé au moment de la préparation : modifier ensuite un champ de calcul ne change
+// plus ce que l'application croit trouver dans le flacon.
+const HN3_WARN = 0.03;
+function plannedContent(k) {
+  const m = db.motherCalc, p = db.params, r = v => +v.toFixed(3);
+  if (k === 'phos') return { systemId: db.bufferSystemId, conc_mM: r(m.conc_M * 1000), ph: m.ph };
+  if (k === 'dss') return { refId: refProduct().id, name: refName(), conc_mM: r(m.dss_mM) };
+  if (k === 'nan3') return { conc_mM: r(m.nan3_mM) };
+  if (k === 'b5x') return { systemId: db.bufferSystemId, factor: p.factor, phos_mM: r(p.finPhos * p.factor), dss_mM: r(p.finDss * p.factor), nan3_mM: r(p.finNan3 * p.factor), d2oPct: p.bufD2oPct || 0, ref: refName(), refId: refProduct().id, ph: contentOf('phos').ph };
+  return {};
+}
+function contentOf(k) { const s = db.stocks[k]; return (s.vol || 0) > 0 && s.content ? s.content : plannedContent(k); }
+/** Même solution ? Le facteur seul (5X / 7,5X d'un même concentré) ne compte pas. */
+function sameContent(k, a, b) {
+  if (!a || !b) return true;
+  return ['systemId', 'refId', 'conc_mM', 'phos_mM', 'dss_mM', 'nan3_mM', 'd2oPct', 'ph'].every(f => a[f] === b[f] || (typeof a[f] === 'number' && Math.abs(a[f] - b[f]) <= 0.005 * Math.max(Math.abs(a[f]), Math.abs(b[f]))));
+}
+function contentLabel(k) {
+  const c = contentOf(k);
+  if (k === 'phos') return `${BUFFER_SYSTEMS[c.systemId].shortName} ${+(c.conc_mM / 1000).toFixed(4)} M pH ${c.ph}`;
+  if (k === 'dss') return `${c.name} ${c.conc_mM} mM`;
+  if (k === 'nan3') return `NaN₃ ${c.conc_mM} mM`;
+  if (k === 'b5x') return `Tampon ${BUFFER_SYSTEMS[c.systemId].shortName} ${c.factor}X (${c.phos_mM} mM)`;
+  return stockName(k);
+}
+function emptyStock(k) {
+  const s = db.stocks[k], snap = JSON.stringify(db);
+  logEvent('delete', `Flacon vidé : ${contentLabel(k)}${s.lot ? ` (lot ${s.lot})` : ''}, ${fmtMl(s.vol)} éliminés`);
+  Object.assign(s, { vol: 0, content: null, lot: '', preparedAt: null, expiresAt: null, manualExpiry: false });
+  save(); renderMothers(); calc5X(); calcTube();
+  toast('Flacon vidé', () => restoreSnapshot(snap, 'Flacon restauré'));
+}
+function azideText(ph) { return `À pH ${ph}, ${Math.round(BMChem.hn3Fraction(ph) * 100)} % de l’azoture passe en HN₃, gaz très toxique`; }
+function azideHtml(ph) {
+  return BMChem.hn3Fraction(ph) > HN3_WARN ? `<div class="hz strong"><b>Danger :</b> ${azideText(ph)}. Mettez NaN₃ à 0 et utilisez un autre conservateur.</div>` : '';
+}
+
+function setBufferSystemPlan(id, ph) {
+  const sys = BUFFER_SYSTEMS[id], fam = f => productsOfFamily(f)[0];
+  db.bufferSystemId = id;
+  db.motherCalc.ph = ph != null ? ph : sys.defaultPh;
+  db.motherCalc.comp1FormId = fam(sys.comp1).id; db.motherCalc.comp1Mw = fam(sys.comp1).mw;
+  if (sys.comp2) { db.motherCalc.comp2FormId = fam(sys.comp2).id; db.motherCalc.comp2Mw = fam(sys.comp2).mw; }
+}
 function changeBufferSystem(id) {
   if (!BUFFER_SYSTEMS[id]) return;
   db.bufferSystemId = id;
   const sys = BUFFER_SYSTEMS[id];
-  db.motherCalc.ph = sys.defaultPh;
-  const f1 = productsOfFamily(sys.comp1)[0];
-  db.motherCalc.comp1FormId = f1.id; db.motherCalc.comp1Mw = f1.mw;
-  const f2 = sys.comp2 ? productsOfFamily(sys.comp2)[0] : null;
-  if (f2) { db.motherCalc.comp2FormId = f2.id; db.motherCalc.comp2Mw = f2.mw; }
-  logEvent('edit', `Système tampon : ${sys.shortName} (pKa ${sys.pka})${(db.stocks.phos.vol || 0) > 0 ? ` — attention, le flacon contient encore ${db.stocks.phos.vol} mL de l'ancienne solution` : ''}`);
+  setBufferSystemPlan(id);
+  logEvent('edit', `Système tampon : ${sys.shortName} (pKa ${sys.pka})${(db.stocks.phos.vol || 0) > 0 ? ` — le flacon contient encore ${fmtMl(db.stocks.phos.vol)} de ${contentLabel('phos')}` : ''}`);
   save(); renderMothers(); updateLabels(); calc5X(); calcTube();
 }
 
@@ -778,6 +783,8 @@ function updateMotherInput(field, raw) {
   if (field === 'vol_mL' && v >= 0) db.motherCalc.vol_mL = v;
   if (field === 'conc_M' && v > 0) db.motherCalc.conc_M = v;
   if (field === 'ph' && v >= 0 && v <= 14) db.motherCalc.ph = v;
+  if (field === 'tempC' && v >= 0 && v <= 100) db.motherCalc.tempC = v;
+  if (field === 'titrantM' && v > 0) db.motherCalc.titrantM = v;
   if (field === 'd2o_pct' && v >= 0 && v <= 100) db.motherCalc.d2o_pct = v;
   if (field === 'comp1Mw' && v > 0) { db.motherCalc.comp1Mw = v; db.motherCalc.comp1FormId = 'custom'; }
   if (field === 'comp2Mw' && v > 0) { db.motherCalc.comp2Mw = v; db.motherCalc.comp2FormId = 'custom'; }
@@ -793,6 +800,8 @@ function addPreparedMotherToStock() {
   const k = db.selectedMother;
   const add = k === 'phos' ? db.motherCalc.vol_mL : (k === 'dss' ? db.motherCalc.dss_vol : db.motherCalc.nan3_vol);
   if (add > 0 && db.stocks[k]) {
+    const next = plannedContent(k), snap = JSON.stringify(db);
+    if ((db.stocks[k].vol || 0) > 0 && !sameContent(k, db.stocks[k].content, next)) { toast(`Le flacon contient ${contentLabel(k)} : videz-le d’abord`); return; }
     const st = db.motherCalc.storage[k] || 'c4';
     const xp = computeExpiry(stockStabId(k), st, now(), []);
     if (xp == null) { toast(`Conservation déconseillée : ${storageLbl(st)}`); return; }
@@ -802,10 +811,11 @@ function addPreparedMotherToStock() {
       ? `${getBufSys().shortName} ${db.motherCalc.conc_M} M pH ${db.motherCalc.ph} (${[compProduct(1), compProduct(2)].filter(Boolean).map(p => p.name).join(' + ')})`
       : (k === 'dss' ? `${refName()} ${db.motherCalc.dss_mM} mM` : `NaN₃ ${db.motherCalc.nan3_mM} mM`);
     const mixed = refillStock(k, add, xp, lot);
+    db.stocks[k].content = next;
     haptic([12, 40, 18]);
-    logEvent('stock', `Solution mère ${label} (lot ${lot}) : +${add} mL (stock ${db.stocks[k].vol} mL)\nConservation ${storageLbl(st)} · péremption ${fmtDate(xp)}${mixed ? '\n⚠ Ajouté à un reste : péremption la plus proche conservée' : ''}`);
+    logEvent('stock', `Solution mère ${label} (lot ${lot}) : +${add} mL (stock ${db.stocks[k].vol} mL)\nConservation ${storageLbl(st)} · péremption ${fmtDate(xp)}${mixed ? '\n⚠ Ajouté à un reste : péremption la plus proche conservée' : ''}`, null, { v: { s: 'bottle', n: k === 'phos' ? getBufSys().shortName : label.split(' ')[0], ph: k === 'phos' ? db.motherCalc.ph : null } });
     save(); renderMothers();
-    toast(mixed ? `+${add} mL · lots mélangés` : `+${add} mL · lot ${lot}`);
+    toast(mixed ? `+${add} mL · lots mélangés` : `+${add} mL · lot ${lot}`, () => restoreSnapshot(snap, 'Préparation annulée'));
   }
 }
 
@@ -820,7 +830,7 @@ function renderPrepCard() {
     : '';
   const stockBar = `
     <div class="grid-2" style="margin-bottom:10px;">
-      <div class="field"><label>Stock actuel (mL)</label><input type="text" inputmode="decimal" value="${s.vol}" oninput="setStockDirect('${k}', this.value)" onblur="renderMothers()"></div>
+      <div class="field"><label>Stock actuel (mL)</label><input type="text" inputmode="decimal" value="${s.vol}" onchange="setStockDirect('${k}', this.value)"></div>
       <div class="field"><label>Capacité flacon (mL)</label><input type="text" inputmode="decimal" value="${s.maxVol}" onchange="setStockMax('${k}', this.value)"></div>
     </div>
     <div class="lot-box">
@@ -833,13 +843,14 @@ function renderPrepCard() {
         <div class="field"><label>${k === 'd2o' ? 'Ouvert le' : 'Préparé le'}</label><input type="date" value="${dateInput(s.preparedAt)}" onchange="setStockField('${k}', 'preparedAt', this.value)"></div>
         <div class="field"><label>Périme le${s.manualExpiry ? ' (manuel)' : ''}</label><input type="date" value="${dateInput(s.expiresAt)}" onchange="setStockField('${k}', 'expiresAt', this.value)"></div>
       </div>
+      ${s.vol > 0 ? `<div class="in-bottle"><span>En flacon : <b>${esc(contentLabel(k))}</b></span><button class="btn-ghost del" onclick="emptyStock('${k}')">Vider</button></div>` : ''}
       <div class="lot-note">${esc(stabSummary(stockStabId(k)))}</div>
     </div>
   `;
 
   if (k === 'phos') {
     const sys = getBufSys();
-    title.textContent = `Flacon ${sys.shortName}`;
+    title.textContent = `Préparer · ${sys.shortName}`;
     const opts = Object.values(BUFFER_SYSTEMS).map(b => `<option value="${b.id}" ${b.id === sys.id ? 'selected' : ''}>${b.shortName} (pKa ${b.pka})</option>`).join('');
 
     // Formes d'hydratation issues de la base de produits (famille), + MW personnalisée.
@@ -867,10 +878,12 @@ function renderPrepCard() {
         <div class="field"><label>Conc. (M)</label><input type="text" inputmode="decimal" value="${db.motherCalc.conc_M}" oninput="updateMotherInput('conc_M', this.value)"></div>
         <div class="field"><label>pH cible</label><input type="text" inputmode="decimal" value="${db.motherCalc.ph}" oninput="updateMotherInput('ph', this.value)"></div>
       </div>
-      <div class="grid-2" style="margin-bottom:10px;">
-        <div class="field"><label>D₂O dans mère (%)</label><input type="text" inputmode="decimal" value="${db.motherCalc.d2o_pct || 0}" oninput="updateMotherInput('d2o_pct', this.value)"></div>
-        <div style="display:flex;align-items:center;justify-content:center;"><button class="toggle-link" onclick="toggleBlock('hyd-box', this)">Hydratation & MW ▾</button></div>
+      <div class="grid-${sys.comp2 ? 2 : 3}" style="margin-bottom:10px;">
+        <div class="field"><label>Usage (°C)</label><input type="text" inputmode="decimal" value="${db.motherCalc.tempC}" oninput="updateMotherInput('tempC', this.value)"></div>
+        ${sys.comp2 ? '' : `<div class="field"><label>${sys.titrant} (M)</label><input type="text" inputmode="decimal" value="${db.motherCalc.titrantM}" oninput="updateMotherInput('titrantM', this.value)"></div>`}
+        <div class="field"><label>D₂O (%)</label><input type="text" inputmode="decimal" value="${db.motherCalc.d2o_pct || 0}" oninput="updateMotherInput('d2o_pct', this.value)"></div>
       </div>
+      <button class="toggle-link" style="margin:0 0 10px;" onclick="toggleBlock('hyd-box', this)">Hydratation, MW, pureté ▾</button>
       <div id="hyd-box" class="collapsible" style="margin-bottom:10px;">${hydHtml}</div>
       ${prepStorage}
       <span class="eyebrow" style="margin-top:4px;">Pesées</span>
@@ -879,7 +892,7 @@ function renderPrepCard() {
     `;
   } else if (k === 'dss' || k === 'nan3') {
     const isDss = k === 'dss';
-    title.textContent = isDss ? `Flacon ${refName()}` : 'Flacon NaN₃';
+    title.textContent = isDss ? `Préparer · ${refName()}` : 'Préparer · NaN₃';
     const vKey = isDss ? 'dss_vol' : 'nan3_vol';
     const cKey = isDss ? 'dss_mM' : 'nan3_mM';
     const pKey = isDss ? 'dssPurity' : 'nan3Purity';
@@ -900,9 +913,9 @@ function renderPrepCard() {
     `;
   } else {
     const isD2o = k === 'd2o';
-    title.textContent = isD2o ? 'Flacon D₂O 99.9%' : `Flacon Tampon ${db.params.factor}X`;
+    title.textContent = isD2o ? 'Flacon D₂O 99.9%' : `Flacon Tampon ${contentOf('b5x').factor}X`;
     const Vt = db.params.tubeVolUl || 600;
-    const perTube = isD2o ? (window._tube && window._tube.vD2o > 0 ? window._tube.vD2o : Vt * 0.1) : (Vt / db.params.factor);
+    const perTube = isD2o ? (window._tube && window._tube.vD2o > 0 ? window._tube.vD2o : Vt * 0.1) : (Vt / contentOf('b5x').factor);
     const tubes = Math.floor(((s.vol || 0) * 1000) / perTube);
     body.innerHTML = `
       ${stockBar}
@@ -981,7 +994,7 @@ function calcMother() {
       sc.innerHTML = `
         <div class="ph-gauge">
           <div class="ph-gauge-top">
-            <span>pKa ${sys.pka} · ${sys.rangeMin}–${sys.rangeMax}</span>
+            <span>pKa ${sys.pkas ? sys.pkas.join(' · ') : +BMChem.pkaAt(sys.pka, sys.dpka, db.motherCalc.tempC).toFixed(2)} | ${sys.rangeMin}–${sys.rangeMax}</span>
             <span style="color:${ok ? 'var(--accent)' : 'var(--nan3)'}">${ok ? '✓ Optimal' : '⚠ Hors plage'}</span>
           </div>
           <div class="ph-track">
@@ -993,7 +1006,7 @@ function calcMother() {
       `;
     }
 
-    const { acidM: acid_M, baseM: base_M } = BMChem.hhSplit(C_M, pH, sys.pka);
+    const { acidM: acid_M, baseM: base_M } = BMChem.bufferSplit(sys, C_M, pH, db.motherCalc.tempC);
     const p1 = compProduct(1), p2 = compProduct(2);
     const pur1 = db.motherCalc.comp1Purity || 100, pur2 = db.motherCalc.comp2Purity || 100;
 
@@ -1010,9 +1023,13 @@ function calcMother() {
     if (p2) {
       html += staticStep(esc(p2.name), sub(base_M, p2, pur2), qty(BMChem.amountFor(p2, base_M, V_mL, pur2)), 'var(--phos)');
     } else {
-      const vTit = (sys.mode === 'zwitterion_naoh' ? base_M : acid_M) * V_L * 1000; // mmol ≡ mL de titrant 1 M
-      html += staticStep(sys.titrant, 'Ajuster au pH-mètre (estimation)', `~${fmtVol(vTit)}`, 'var(--accent)');
+      const vTit = (sys.mode === 'zwitterion_naoh' ? base_M : acid_M) * V_L * 1000 / db.motherCalc.titrantM; // mmol ÷ mol/L = mL
+      html += staticStep(`${sys.titrant} ${db.motherCalc.titrantM} M`, 'Ajuster au pH-mètre (estimation)', `~${fmtVol(vTit)}`, 'var(--accent)');
+      if (vTit > 0.7 * V_mL) html += `<div class="hz strong">Le titrant prendrait ${Math.round(vTit / V_mL * 100)} % du volume final : utilisez du ${sys.titrant} plus concentré.</div>`;
     }
+    const T = db.motherCalc.tempC, pHset = BMChem.phToSetAt(pH, sys.dpka, T, 25);
+    if (Math.abs(pHset - pH) >= 0.05) html += `<div class="hz">Pour avoir pH ${pH} à ${T} °C, régler <b>pH ${pHset.toFixed(2)}</b> si vous mesurez à 25 °C.</div>`;
+    if (sys.id === 'phosphate' && C_M > 0.5 && db.motherCalc.storage.phos !== 'rt') html += `<div class="hz">Phosphate de sodium ${C_M} M : risque de cristallisation au froid. Conserver à température ambiante ou réchauffer et redissoudre avant usage.</div>`;
     res.innerHTML = html + solvRow + hazardHtml([p1, p2]);
   } else if (k === 'dss' || k === 'nan3') {
     const isDss = k === 'dss';
@@ -1024,6 +1041,15 @@ function calcMother() {
     if (btn) btn.textContent = `+ Ajouter ${V} mL au stock`;
     res.innerHTML = staticStep(esc(prod.name), `MW ${prod.mw} · q.s.p. ${V} mL H₂O`, fmtMg(mg), isDss ? 'var(--dss)' : 'var(--nan3)') + hazardHtml([prod]);
   }
+}
+
+/** Garde l'écran allumé sur les pages de pipetage (si le navigateur le permet). */
+let _wake = null;
+async function keepAwake(on) {
+  try {
+    if (on && !_wake && navigator.wakeLock && document.visibilityState === 'visible') { _wake = await navigator.wakeLock.request('screen'); _wake.addEventListener('release', () => { _wake = null; }); }
+    else if (!on && _wake) { await _wake.release(); _wake = null; }
+  } catch (e) { _wake = null; }
 }
 
 function openMath(tab) {
@@ -1043,7 +1069,7 @@ function openMath(tab) {
       `<div class="calc-line">Péremption = date de préparation + durée de vie (profil × conservation)<br>Tampon nX : min(péremption propre, péremptions des solutions mères utilisées)<br>Ajout sur un reste : on garde la péremption la plus proche</div>`;
   } else {
     title.textContent = 'Henderson-Hasselbalch';
-    body.innerHTML = `<div class="calc-line">pH = pKa + log₁₀([Base] / [Acide])<br>[Acide] = C ÷ (1 + 10^(pH − pKa))<br>m (mg) = C (mol/L) × V (L) × MW (g/mol) × 1000 ÷ (pureté/100)</div>`;
+    body.innerHTML = `<div class="calc-line">pKa(T) = pKa(25 °C) + ΔpKa/°C × (T − 25)<br>Citrate : bilan de charge sur ses 3 pKa</div><div class="calc-line">pH = pKa + log₁₀([Base] / [Acide])<br>[Acide] = C ÷ (1 + 10^(pH − pKa))<br>m (mg) = C (mol/L) × V (L) × MW (g/mol) × 1000 ÷ (pureté/100)</div>`;
   }
   document.getElementById('mathModal').classList.add('open');
 }
@@ -1091,6 +1117,8 @@ const TUBE_STATUS = [
 ];
 const JTYPES = {
   note:     { lbl: 'Note',         ic: '✎', c: '#17181b' },
+  measure:  { lbl: 'Mesure',       ic: '#', c: '#0b7f95' },
+  photo:    { lbl: 'Photo',        ic: '▣', c: '#17181b' },
   obs:      { lbl: 'Observation',  ic: '◉', c: '#1c64d6' },
   issue:    { lbl: 'Problème',     ic: '!', c: '#d03535' },
   protocol: { lbl: 'Protocole',    ic: '§', c: '#6741d9' },
@@ -1107,7 +1135,7 @@ const JTYPES = {
 };
 const JGROUPS = [
   ['ALL', 'Tout', null],
-  ['notes', 'Notes', ['note', 'obs', 'issue', 'protocol']],
+  ['notes', 'Notes', ['note', 'obs', 'issue', 'protocol', 'measure', 'photo']],
   ['tubes', 'Tubes & analyses', ['tube', 'status']],
   ['prep', 'Préparations', ['buffer', 'stock', 'solution', 'product']],
   ['samples', 'Échantillons', ['sample', 'aliquot', 'edit', 'delete']]
@@ -1134,8 +1162,29 @@ function renderMetaForm(prefix) {
     `</div>`;
 }
 
+/** Identifiants et nombres sûrs, y compris pour une sauvegarde importée. */
+function sanitizeDb() {
+  const id = v => (v == null ? v : String(v).replace(/[^\w-]/g, '_'));
+  const fix = (list, refs, nums) => { if (Array.isArray(list)) list.forEach(o => { refs.forEach(k => { if (o[k] != null) o[k] = id(o[k]); }); nums.forEach(k => { if (o[k] != null) o[k] = num(o[k], 0); }); }); };
+  fix(db.samples, ['id', 'parentId'], ['vol_mL', 'init_mL', 'tubesMade']);
+  fix(db.tubes, ['id', 'sampleId'], ['ts', 'factor', 'finPhos', 'finDss', 'finNan3', 'vMust', 'vBuf', 'vD2o', 'd2oPct', 'tubeVolUl', 'ph']);
+  fix(db.journal, ['id', 'sampleId', 'ref', 'exp'], ['ts']);
+  if (Array.isArray(db.journal)) db.journal.forEach(e => { if (e.photos) e.photos = [].concat(e.photos).map(id); if (e.v) { e.v.s = ['bottle', 'tube', 'falcon', 'flask'].includes(e.v.s) ? e.v.s : 'bottle'; e.v.ph = e.v.ph == null ? null : num(e.v.ph, 7); } });
+  fix(db.exps, ['id'], ['start', 'end', 'c']);
+  fix(db.solutions, ['id', 'productId', 'recipeId'], ['vol_mL', 'C_M', 'factor']);
+  fix(db.customProducts, ['id', 'family'], ['mw', 'density', 'assay']);
+  fix(db.customRecipes, ['id'], []);
+  if (db.stocks) Object.values(db.stocks).forEach(s => { s.vol = num(s.vol, 0); s.maxVol = num(s.maxVol, 10); });
+}
+
 function ensureDb() {
   const d = defaultDb();
+  sanitizeDb();
+  if (!Array.isArray(db.customRecipes)) db.customRecipes = [];
+  if (!Array.isArray(db.timers)) db.timers = [];
+  if (!Array.isArray(db.exps)) db.exps = [];
+  if (!db.exps.some(x => x.id === db.activeExp)) db.activeExp = null;
+  ['stamps', 'calc', 'play', 'signed'].forEach(k => { if (!db[k] || typeof db[k] !== 'object') db[k] = {}; });
   if (!Array.isArray(db.tubes)) db.tubes = [];
   if (!Array.isArray(db.journal)) db.journal = [];
   if (!Array.isArray(db.solutions)) db.solutions = [];
@@ -1158,6 +1207,8 @@ function ensureDb() {
     if (!s.storage) s.storage = k === 'd2o' ? 'rt' : 'c4';
     if (s.lot === undefined) s.lot = '';
   }
+  // v1.0 → v1.1 : un flacon déjà plein reçoit la composition que l'application lui attribuait.
+  ['phos', 'dss', 'nan3', 'b5x'].forEach(k => { const s = db.stocks[k]; if ((s.vol || 0) > 0 && !s.content) s.content = plannedContent(k); });
   ensureWeigh();
 }
 
@@ -1168,9 +1219,10 @@ function stockStatus(k) { return BMChem.expiryStatus(stockExpiry(k), now(), db.s
 function fmtDate(ts) { return ts == null ? '—' : new Date(ts).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short', year: 'numeric' }); }
 function dateInput(ts) { if (ts == null) return ''; const d = new Date(ts); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`; }
 function parseDateInput(v) { if (!v) return null; const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d, 12).getTime(); }
-function storageOpts(sel) { return STORAGE.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${s.lbl}</option>`).join(''); }
+function storageOpts(sel) { return STORAGE.map(s => `<option value="${s.id}" ${s.id === sel ? 'selected' : ''}>${{ rt: 'Ambiante', c4: '2–8 °C', m20: '−20 °C', m80: '−80 °C' }[s.id]}</option>`).join(''); }
 function stockName(k) {
-  return { phos: `${getBufSys().shortName} ${db.motherCalc.conc_M} M`, dss: refName(), nan3: 'NaN₃', b5x: `Tampon ${db.params.factor}X`, d2o: 'D₂O' }[k] || k;
+  const c = contentOf(k);
+  return { phos: () => `${BUFFER_SYSTEMS[c.systemId].shortName} ${+(c.conc_mM / 1000).toFixed(4)} M`, dss: () => c.name, nan3: () => 'NaN₃', b5x: () => `Tampon ${c.factor}X`, d2o: () => 'D₂O' }[k]();
 }
 function stockXpSub(k) {
   const s = db.stocks[k], st = stockStatus(k);
@@ -1209,7 +1261,7 @@ function refillStock(k, addMl, newExpiry, lotLabel) {
   const s = db.stocks[k];
   const mixed = (s.vol || 0) > 0.0005;
   const t = now();
-  s.vol = +((s.vol || 0) + addMl).toFixed(3);
+  s.vol = +((s.vol || 0) + addMl).toFixed(4);
   if (s.vol > s.maxVol) s.maxVol = s.vol;
   if (mixed) {
     // Reste non daté → le mélange reste non daté (on n'invente pas de date).
@@ -1251,9 +1303,12 @@ function logEvent(type, text, sampleId, extra) {
     sampleId: sampleId || null,
     operator: db.settings.operator || '',
     manual: !!(extra && extra.manual),
-    ref: (extra && extra.ref) || null
+    ref: (extra && extra.ref) || null,
+    // Manip en cours, vignette (récipient, pH, nom), mesure et photos : voir js/notebook.js
+    ...(db.activeExp && !(extra && extra.noExp) ? { exp: db.activeExp } : {}),
+    ...(extra && extra.v ? { v: extra.v } : {}), ...(extra && extra.m ? { m: extra.m } : {}), ...(extra && extra.photos && extra.photos.length ? { photos: extra.photos } : {})
   });
-  if (db.journal.length > 5000) db.journal.length = 5000;
+  return db.journal[0];
 }
 
 function metaLine(s) {
@@ -1276,10 +1331,11 @@ let _toastTimer = null;
 function toast(msg, undoFn) {
   const el = document.getElementById('toast');
   if (!el) return;
-  document.getElementById('toast-msg').textContent = msg;
+  document.getElementById('toast-msg').textContent = _saveOk ? msg : 'NON ENREGISTRÉ : stockage du téléphone plein ou bloqué';
+  const jl = db.journal.length;
   const u = document.getElementById('toast-undo');
   u.style.display = undoFn ? '' : 'none';
-  u.onclick = () => { el.classList.remove('show'); if (undoFn) undoFn(); };
+  u.onclick = () => { el.classList.remove('show'); if (!undoFn) return; if (db.journal.length !== jl) toast('Annulation impossible : d’autres actions ont suivi'); else undoFn(); };
   el.classList.add('show');
   clearTimeout(_toastTimer);
   _toastTimer = setTimeout(() => el.classList.remove('show'), undoFn ? 6500 : 2400);
@@ -1287,7 +1343,7 @@ function toast(msg, undoFn) {
 function restoreSnapshot(snap, label) {
   try {
     db = JSON.parse(snap);
-    ensureDb(); save(); refreshAll(); haptic(20);
+    ensureDb(); logEvent('edit', label || 'Action annulée'); save(); refreshAll(); haptic(20);
     toast(label || 'Action annulée');
   } catch (e) {}
 }
@@ -1305,7 +1361,7 @@ function syncInputsFromDb() {
 function refreshAll() {
   syncInputsFromDb(); initExtras(); updateLabels();
   renderSampleSelector(); calcTube(); calc5X();
-  renderSamplesPage(); renderMothers(); renderProducts(); renderAnalyses(); renderJournal();
+  renderHome(); renderSamplesPage(); renderMothers(); renderRecipes(); renderProducts(); renderAnalyses(); renderJournal();
 }
 
 // ---------- Registre des tubes RMN ----------
@@ -1315,7 +1371,7 @@ function nextTubeCode() {
   const n = db.tubes.filter(t => t.code && t.code.indexOf(`RMN-${k}-`) === 0).length + 1;
   return `RMN-${k}-${pad(n)}`;
 }
-function createTubeRecord(active, f) {
+function createTubeRecord(active, f, problems) {
   const t = window._tube || {};
   const expEl = document.getElementById('tube-nmr-exp');
   const phEl = document.getElementById('tube-ph');
@@ -1338,8 +1394,8 @@ function createTubeRecord(active, f) {
   };
   db.tubes.unshift(rec);
   logEvent('tube',
-    `${rec.code} préparé — ${rec.sampleName} · ${expName(expId)}\n${rec.vMust} µL échantillon + ${rec.vBuf} µL tampon ${rec.buffer} ${f}X${rec.bufLot ? ` (lot ${rec.bufLot})` : ''} + ${rec.vD2o} µL D₂O → ${rec.d2oPct}% D₂O, ${rec.finPhos} mM${rec.ph != null ? ` · pH ${rec.ph}` : ''}${note ? `\n${note}` : ''}`,
-    rec.sampleId, { ref: rec.id });
+    `${rec.code} préparé — ${rec.sampleName} · ${expName(expId)}\n${rec.vMust} µL échantillon + ${rec.vBuf} µL tampon ${rec.buffer} ${f}X${rec.bufLot ? ` (lot ${rec.bufLot})` : ''} + ${rec.vD2o} µL D₂O → ${rec.d2oPct}% D₂O, ${rec.finPhos} mM${rec.ph != null ? ` · pH ${rec.ph}` : ''}${note ? `\n${note}` : ''}${problems || ''}`,
+    rec.sampleId, { ref: rec.id, v: { s: 'tube', n: rec.code, ph: contentOf('b5x').ph } });
   if (phEl) phEl.value = '';
   if (noteEl) noteEl.value = '';
   return rec;
@@ -1350,6 +1406,7 @@ function renderAnalyses() {
   if (!box) return;
   const f = window._tubeFilter || 'ALL';
   document.getElementById('tube-total').textContent = db.tubes.length;
+  renderRack();
   document.getElementById('tube-kpis').innerHTML = TUBE_STATUS.map(s => {
     const n = db.tubes.filter(t => t.status === s.id).length;
     return `<button class="kpi ${f === s.id ? 'active' : ''}" style="--sc:${s.c}" onclick="haptic();window._tubeFilter=(window._tubeFilter==='${s.id}'?'ALL':'${s.id}');renderAnalyses()"><b>${n}</b><span>${s.lbl}</span></button>`;
@@ -1438,81 +1495,6 @@ function deleteTube() {
 }
 
 // ---------- Cahier de laboratoire ----------
-function setNoteType(t, btn) {
-  window._noteType = t;
-  document.querySelectorAll('#note-types button').forEach(b => b.classList.toggle('active', b === btn));
-  haptic(6);
-}
-function insertSnippet(i) {
-  const ta = document.getElementById('note-text');
-  const s = NOTE_SNIPPETS[i];
-  ta.value = ta.value ? ta.value.replace(/\s*$/, '') + '\n' + s : s;
-  ta.focus();
-  ta.setSelectionRange(ta.value.length, ta.value.length);
-}
-function addNote() {
-  const ta = document.getElementById('note-text');
-  const txt = ta.value.trim();
-  if (!txt) { ta.focus(); return; }
-  const a = getActiveSample();
-  const link = document.getElementById('note-link').checked;
-  logEvent(window._noteType || 'note', txt, link && a ? a.id : null, { manual: true });
-  ta.value = '';
-  save(); haptic(14); renderJournal();
-  toast('Ajouté au cahier');
-}
-function deleteEntry(id) {
-  const snap = JSON.stringify(db);
-  db.journal = db.journal.filter(e => e.id !== id);
-  save(); renderJournal();
-  toast('Entrée supprimée', () => restoreSnapshot(snap, 'Entrée restaurée'));
-}
-
-function renderJournal() {
-  const box = document.getElementById('journal-list');
-  if (!box) return;
-  const a = getActiveSample();
-  const lbl = document.getElementById('note-link-lbl');
-  if (lbl) lbl.textContent = a ? `Lier à : ${a.name}` : 'Aucun échantillon actif';
-
-  const today = dayKey(Date.now());
-  const tToday = db.journal.filter(e => dayKey(e.ts) === today);
-  document.getElementById('journal-today').textContent =
-    `Auj. : ${tToday.filter(e => e.type === 'tube').length} tube · ${tToday.filter(e => e.manual).length} note`;
-
-  const f = window._jFilter || 'ALL';
-  document.getElementById('journal-filters').innerHTML = JGROUPS.map(([k, l]) =>
-    `<button class="exp-chip ${f === k ? 'active' : ''}" onclick="window._jFilter='${k}';renderJournal()">${l}</button>`).join('');
-
-  const types = (JGROUPS.find(g => g[0] === f) || JGROUPS[0])[2];
-  const q = (window._jQuery || '').toLowerCase().trim();
-  const list = db.journal.filter(e => (!types || types.includes(e.type)) && (!q || `${e.text} ${e.operator}`.toLowerCase().includes(q)));
-  if (!list.length) {
-    box.innerHTML = `<div class="more-note" style="padding:22px 0;">${db.journal.length ? 'Aucune entrée pour ce filtre.' : 'Le cahier est vide. Les préparations, tubes et aliquotes s’y inscrivent automatiquement.'}</div>`;
-    return;
-  }
-  let html = '', lastDay = null;
-  const shown = list.slice(0, 250);
-  shown.forEach(e => {
-    const dk = dayKey(e.ts);
-    if (dk !== lastDay) { html += `<div class="day-label">${fmtDay(e.ts)}</div>`; lastDay = dk; }
-    const jt = JTYPES[e.type] || JTYPES.note;
-    const smp = e.manual && e.sampleId ? db.samples.find(s => s.id === e.sampleId) : null;
-    html += `
-      <div class="entry ${e.manual ? 'manual' : ''}" style="--ec:${jt.c}">
-        <div class="entry-ic">${jt.ic}</div>
-        <div class="entry-body">
-          <div class="entry-top"><span class="entry-type">${jt.lbl}</span><span class="entry-time">${fmtTime(e.ts)}${e.operator ? ` · ${esc(e.operator)}` : ''}</span></div>
-          <div class="entry-text">${esc(e.text)}</div>
-          ${smp ? `<div class="entry-smp">↳ ${esc(smp.name)}</div>` : ''}
-        </div>
-        ${e.manual ? `<button class="entry-del" aria-label="Supprimer" onclick="deleteEntry('${e.id}')">✕</button>` : ''}
-      </div>`;
-  });
-  if (list.length > shown.length) html += `<div class="more-note">${list.length - shown.length} entrées plus anciennes — affinez la recherche ou exportez le cahier.</div>`;
-  box.innerHTML = html;
-}
-
 function renderSampleHistory(id) {
   const el = document.getElementById('edit-smp-history');
   if (!el) return;
@@ -1546,6 +1528,28 @@ function renderBackupInfo() {
   el.textContent = last ? `Dernière sauvegarde : ${fmtStamp(last)}${old ? ' — à renouveler' : ''}` : '⚠ Aucune sauvegarde exportée. Les données ne vivent que dans ce navigateur.';
 }
 function downloadFile(name, content, mime) {
+  // Page intégrée dans une autre (aperçu) : les téléchargements y sont bloqués, on propose la copie.
+  if (window.self !== window.top) { showExport(name, content); return; }
+  // Application installée sur téléphone : feuille de partage (Fichiers, Drive, mail…).
+  try {
+    const file = new File([content], name, { type: mime.split(';')[0] });
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({ files: [file], title: name }).catch(e => { if (e.name !== 'AbortError') saveBlob(name, content, mime); });
+      return;
+    }
+  } catch (e) {}
+  saveBlob(name, content, mime);
+}
+function showExport(name, content) {
+  document.getElementById('exportTitle').textContent = name;
+  document.getElementById('export-text').value = content;
+  document.getElementById('exportModal').classList.add('open');
+}
+function copyExport() {
+  const ta = document.getElementById('export-text');
+  navigator.clipboard.writeText(ta.value).then(() => toast('Copié'), () => { ta.focus(); ta.select(); toast('Sélectionné : copiez avec le menu du téléphone'); });
+}
+function saveBlob(name, content, mime) {
   const blob = new Blob([content], { type: mime });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1559,12 +1563,6 @@ function toCsv(rows) {
     const s = v == null ? '' : String(v);
     return /[;"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   }).join(';')).join('\r\n');
-}
-function exportJson() {
-  db.settings.lastExport = Date.now();
-  save();
-  downloadFile(`buffermaker-sauvegarde-${fileStamp()}.json`, JSON.stringify({ app: 'BufferMaker', schema: 1, ...db }, null, 1), 'application/json');
-  renderBackupInfo(); toast('Sauvegarde exportée');
 }
 function exportSamplesCsv() {
   const rows = [['id', 'parent', 'nom', 'experience', ...META_ALL, 'stockage', 'traitement', 'volume_mL', 'initial_mL', 'tubes_RMN']];
@@ -1584,21 +1582,6 @@ function exportTubesCsv() {
   downloadFile(`buffermaker-tubes-${fileStamp()}.csv`, toCsv(rows), 'text/csv;charset=utf-8');
   toast('Feuille des tubes exportée');
 }
-function exportJournalMd() {
-  const s = db.settings;
-  let md = `# Cahier de laboratoire — ${s.project || 'BufferMaker'}\n\n`;
-  md += `- Exporté le ${new Date().toLocaleString('fr-FR')}\n- Opérateur·rice : ${s.operator || '—'}\n- Spectromètre : ${s.spectro || '—'} · ${s.tempK || '—'} K\n- ${db.samples.length} échantillons · ${db.tubes.length} tubes RMN · ${db.journal.length} entrées\n`;
-  let last = null;
-  [...db.journal].reverse().forEach(e => {
-    const dk = dayKey(e.ts);
-    if (dk !== last) { md += `\n## ${new Date(e.ts).toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}\n\n`; last = dk; }
-    const jt = JTYPES[e.type] || JTYPES.note;
-    const smp = e.manual && e.sampleId ? (db.samples.find(x => x.id === e.sampleId) || {}).name : '';
-    md += `- **${fmtTime(e.ts)}** · *${jt.lbl}*${e.operator ? ` (${e.operator})` : ''} — ${e.text.replace(/\n/g, '\n  ')}${smp ? ` _[${smp}]_` : ''}\n`;
-  });
-  downloadFile(`cahier-labo-${fileStamp()}.md`, md, 'text/markdown;charset=utf-8');
-  toast('Cahier exporté');
-}
 function exportSolutionsCsv() {
   const rows = [['lot', 'nom', 'produit', 'CAS', 'concentration', 'unite', 'C_M', 'volume_mL', 'quantite', 'purete_pct', 'conservation', 'prepare_le', 'perime_le', 'statut', 'operateur']];
   [['b5x'], ['phos'], ['dss'], ['nan3'], ['d2o']].forEach(([k]) => {
@@ -1607,7 +1590,7 @@ function exportSolutionsCsv() {
   });
   db.solutions.forEach(x => {
     const p = productById(x.productId) || {};
-    rows.push([x.lot, x.name, p.name || x.productId, p.cas || '', x.conc, x.unit, x.C_M, x.vol_mL, x.amount, x.purity, storageLbl(x.storage), dayKey(x.preparedAt), x.expiresAt ? dayKey(x.expiresAt) : '', BMChem.expiryStatus(x.expiresAt, now(), db.settings.warnDays).state, x.operator]);
+    rows.push([x.lot, x.name, x.recipeId ? x.composition : (p.name || x.productId), p.cas || '', x.conc, x.unit, x.C_M, x.vol_mL, x.amount, x.purity, storageLbl(x.storage), dayKey(x.preparedAt), x.expiresAt ? dayKey(x.expiresAt) : '', BMChem.expiryStatus(x.expiresAt, now(), db.settings.warnDays).state, x.operator]);
   });
   downloadFile(`buffermaker-solutions-${fileStamp()}.csv`, toCsv(rows), 'text/csv;charset=utf-8');
   toast('Inventaire des solutions exporté');
@@ -1615,7 +1598,7 @@ function exportSolutionsCsv() {
 
 // ==================== PRODUITS : pesée, inventaire, base, stabilité ====================
 const CONC_UNITS = ['M', 'mM', 'µM', 'g/L', 'mg/mL', '%w/v'];
-const UNIT_LBL = { 'M': 'M (mol/L)', 'mM': 'mM', 'µM': 'µM', 'g/L': 'g/L', 'mg/mL': 'mg/mL', '%w/v': '% m/v' };
+const UNIT_LBL = { 'M': 'M', 'mM': 'mM', 'µM': 'µM', 'g/L': 'g/L', 'mg/mL': 'mg/mL', '%w/v': '% m/v' };
 
 function ensureWeigh() {
   db.weigh = { productId: 'nacl', conc: 1, unit: 'M', vol: 50, purity: 100, storage: 'c4', ...(db.weigh || {}) };
@@ -1630,7 +1613,7 @@ function productOptions(sel) {
 function productInfoHtml(p) {
   const prof = stabProfile(p.stab);
   return `<div class="prod-info">
-      <div><b>${esc(p.formula || '')}</b>${p.cas ? ` · CAS ${esc(p.cas)}` : ''} · MW ${p.mw} g/mol${p.kind === 'liquid' ? ` · ρ ${p.density} g/mL${p.assay < 100 ? ` · titre ${p.assay} %` : ''}` : ''}</div>
+      <div><b>${esc(p.formula || '')}</b>${p.cas ? ` · CAS ${esc(p.cas)}` : ''} ${p.mix ? ' · à peser en g/L' : ` · MW ${p.mw} g/mol`}${p.kind === 'liquid' ? ` · ρ ${p.density} g/mL${p.assay < 100 ? ` · titre ${p.assay} %` : ''}` : ''}</div>
       ${p.ghs ? `<div class="ghs">⚠ ${esc(p.ghs)}</div>` : ''}
       ${p.note ? `<div class="prod-note">${esc(p.note)}</div>` : ''}
       <div class="prod-note">Stabilité en solution : ${esc(prof.lbl)}</div>
@@ -1668,13 +1651,14 @@ function setWeigh(k, v) {
 function calcWeigh() {
   const w = db.weigh, p = productById(w.productId);
   const res = document.getElementById('w-result');
+  if (p.mix && /M$/.test(w.unit)) { w.unit = 'g/L'; document.getElementById('w-unit').value = 'g/L'; }
   const C_M = BMChem.toMolar(w.conc, w.unit, p.mw);
   const a = BMChem.amountFor(p, C_M, w.vol, w.purity);
   const prof = stabProfile(p.stab);
   const days = BMChem.shelfLifeDays(prof, w.storage);
   const xp = BMChem.expiryFrom(now(), days);
   const qtyTxt = a.kind === 'liquid' ? fmtVol(a.volumeUl / 1000) : fmtMg(a.massMg);
-  const concTxt = C_M >= 0.1 ? `${+C_M.toFixed(4)} M` : (C_M >= 1e-4 ? `${+(C_M * 1e3).toFixed(3)} mM` : `${+(C_M * 1e6).toFixed(2)} µM`);
+  const concTxt = p.mix ? `${w.conc} ${w.unit}` : C_M >= 0.1 ? `${+C_M.toFixed(4)} M` : (C_M >= 1e-4 ? `${+(C_M * 1e3).toFixed(3)} mM` : `${+(C_M * 1e6).toFixed(2)} µM`);
   let html = staticStep(`${a.kind === 'liquid' ? 'Prélever' : 'Peser'} ${esc(p.name)}`, `${concTxt} · q.s.p. ${w.vol} mL${w.purity < 100 ? ` · corrigé ${w.purity} %` : ''}`, qtyTxt, 'var(--phos)');
   html += staticStep('Durée de vie', `${esc(storageLbl(w.storage))}${xp ? ` · périme le ${fmtDate(xp)}` : ''}`, days ? `${days} j` : '—', days ? 'var(--accent)' : 'var(--danger)');
   if (a.kind === 'solid' && a.massMg > 0 && a.massMg < 10) html += `<div class="hz">Masse &lt; 10 mg : l'incertitude de pesée devient importante. Préparer une solution plus concentrée puis diluer.</div>`;
@@ -1682,6 +1666,7 @@ function calcWeigh() {
   if (prof.note) html += `<div class="lot-note">${esc(prof.note)}</div>`;
   res.innerHTML = html;
   window._weigh = { p, C_M, a, qtyTxt, days, xp };
+  drawWeighHero();
 }
 function saveWeighedSolution() {
   const k = window._weigh, w = db.weigh;
@@ -1691,22 +1676,23 @@ function saveWeighedSolution() {
   const lot = nextLot('S');
   const sol = {
     id: uid('sol_'), lot, productId: k.p.id,
-    name: (lbl && lbl.value.trim()) || `${k.p.name} ${w.conc} ${UNIT_LBL[w.unit]}`,
+    name: (lbl && lbl.value.trim()) || `${k.p.name} ${w.conc} ${w.unit === 'M' ? 'M' : UNIT_LBL[w.unit]}`,
     conc: w.conc, unit: w.unit, C_M: +k.C_M.toPrecision(6), vol_mL: w.vol, init_mL: w.vol, amount: k.qtyTxt, purity: w.purity,
     storage: w.storage, preparedAt: now(), expiresAt: k.xp, operator: db.settings.operator || ''
   };
   db.solutions.unshift(sol);
-  logEvent('solution', `Solution ${sol.name} (lot ${lot}) : ${sol.amount} de ${k.p.name}${k.p.cas ? ` [CAS ${k.p.cas}]` : ''} q.s.p. ${w.vol} mL${w.purity < 100 ? `, pureté ${w.purity} %` : ''}\nConservation ${storageLbl(w.storage)} · péremption ${fmtDate(k.xp)}`);
+  logEvent('solution', `Solution ${sol.name} (lot ${lot}) : ${sol.amount} de ${k.p.name}${k.p.cas ? ` [CAS ${k.p.cas}]` : ''} q.s.p. ${w.vol} mL${w.purity < 100 ? `, pureté ${w.purity} %` : ''}\nConservation ${storageLbl(w.storage)} · péremption ${fmtDate(k.xp)}`, null, { ref: sol.id, v: { s: 'bottle', n: solShort(sol), ph: null } });
   if (lbl) lbl.value = '';
   save(); renderSolutions(); haptic([12, 40, 18]);
   toast(`${sol.name} · lot ${lot}`);
+  shelve(sol.id);
 }
 function renderSolutions() {
   const box = document.getElementById('sol-list');
   if (!box) return;
   document.getElementById('sol-count').textContent = db.solutions.length;
   if (!db.solutions.length) {
-    box.innerHTML = `<div class="more-note">Aucune solution enregistrée. Utilisez la pesée ci-dessus puis « Enregistrer ».</div>`;
+    box.innerHTML = `<div class="more-note">Aucune solution enregistrée. Enregistrez une pesée ci-dessus ou une recette.</div>`;
     return;
   }
   const list = [...db.solutions].sort((a, b) => (a.expiresAt || Infinity) - (b.expiresAt || Infinity));
@@ -1714,11 +1700,12 @@ function renderSolutions() {
     <div class="sol-row">
       <div style="min-width:0;flex:1;">
         <div class="sol-name">${esc(x.name)}</div>
-        <div class="sol-meta">${esc(x.lot)} · ${esc(storageLbl(x.storage, true))} · préparé ${fmtDate(x.preparedAt)} · périme ${fmtDate(x.expiresAt)}</div>
+        <div class="sol-meta">${esc(x.lot)}${x.ph ? ` · pH ${esc(x.ph)}` : ''} · ${esc(storageLbl(x.storage, true))} · préparé ${fmtDate(x.preparedAt)} · périme ${fmtDate(x.expiresAt)}</div>
       </div>
       <div class="sol-right">
         ${expiryBadge(x.expiresAt)}
         <input class="sol-vol" type="text" inputmode="decimal" value="${x.vol_mL}" aria-label="Volume restant (mL)" onchange="setSolutionVol('${x.id}', this.value)"><small>mL</small>
+        <button class="btn-ghost" onclick="openUseSolution('${x.id}')">Utiliser</button>
         <button class="btn-ghost icon del" aria-label="Éliminer" onclick="discardSolution('${x.id}')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
       </div>
     </div>`).join('');
@@ -1726,7 +1713,8 @@ function renderSolutions() {
 function setSolutionVol(id, v) {
   const x = db.solutions.find(s => s.id === id), n = num(v, NaN);
   if (!x || isNaN(n) || n < 0) return;
-  x.vol_mL = n; save();
+  logEvent('edit', `Stock corrigé : ${x.name} (lot ${x.lot}) ${fmtMl(x.vol_mL)} → ${fmtMl(n)}`);
+  x.vol_mL = n; save(); renderSolutions();
 }
 function discardSolution(id) {
   const x = db.solutions.find(s => s.id === id);
@@ -1751,7 +1739,7 @@ function renderProductList() {
         <div class="prod-name">${esc(p.name)}${p.custom ? ' <span class="tag">perso.</span>' : ''}</div>
         <div class="prod-sub">${esc(p.formula || '')}${p.cas ? ` · ${esc(p.cas)}` : ''} · ${esc(p.group || '')}${p.ghs ? ` · <span class="ghs-inline">⚠ ${esc(p.ghs)}</span>` : ''}</div>
       </div>
-      <div class="prod-mw">${p.mw}<small>g/mol</small></div>
+      <div class="prod-mw">${p.mix ? '' : `${p.mw}<small>g/mol</small>`}</div>
       ${p.custom ? `<button class="btn-ghost icon del" aria-label="Supprimer" onclick="event.stopPropagation();deleteCustomProduct('${p.id}')"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>` : ''}
     </div>`).join('') : `<div class="more-note">Aucun produit ne correspond.</div>`;
 }
@@ -1817,17 +1805,22 @@ function importJson(input) {
     try {
       const p = JSON.parse(r.result);
       if (!p || !Array.isArray(p.samples) || !p.stocks) throw new Error('format');
-      if (!confirm(`Remplacer les données actuelles par « ${file.name} » ?\n${p.samples.length} échantillons · ${(p.tubes || []).length} tubes · ${(p.journal || []).length} entrées`)) { input.value = ''; return; }
+      askConfirm('Remplacer les données actuelles ?', [`Fichier : ${file.name}`, `${p.samples.length} échantillons · ${(p.tubes || []).length} tubes · ${(p.journal || []).length} entrées de cahier`], 'Remplacer', () => {
+      try {
       const snap = JSON.stringify(db);
       const d = defaultDb();
       const stocks = {};
       for (const k of Object.keys(d.stocks)) stocks[k] = { ...d.stocks[k], ...((p.stocks || {})[k] || {}), color: d.stocks[k].color };
       db = { ...d, ...p, stocks, collapsedParents: p.collapsedParents || {}, params: { ...d.params, ...(p.params || {}) }, motherCalc: { ...d.motherCalc, ...(p.motherCalc || {}) } };
       db.samples = p.samples.map(s => ({ experiment: '', ...s }));
+      if (p.photos && typeof p.photos === 'object') Photos.restore(p.photos);
+      delete db.photos;
       ensureDb();
       logEvent('edit', `Données restaurées depuis ${file.name}`);
       save(); refreshAll();
       toast('Sauvegarde restaurée', () => restoreSnapshot(snap, 'Restauration annulée'));
+      } catch (e) { toast('Fichier de sauvegarde invalide'); }
+      });
     } catch (e) { toast('Fichier de sauvegarde invalide'); }
     input.value = '';
   };
@@ -1861,10 +1854,14 @@ document.getElementById('finNan3').value = db.params.finNan3;
 document.getElementById('bufFactor').value = db.params.factor;
 document.getElementById('tubeD2oPctIn').value = db.params.tubeD2oPct != null ? db.params.tubeD2oPct : 10;
 document.getElementById('bufD2oPctIn').value = db.params.bufD2oPct || 0;
+syncInputsFromDb();
 updateLabels();
 renderSampleSelector();
 calcTube();
 initExtras();
+keepAwake(true);
+document.addEventListener('visibilitychange', () => { const v = document.querySelector('.view.active'); if (v && document.visibilityState === 'visible') keepAwake(['v-tube', 'v-5x', 'v-recipes', 'v-products'].includes(v.id)); });
+if (_loadError) askConfirm('Données illisibles', ['Les données enregistrées étaient abîmées. Une copie a été mise de côté, rien n’a été écrasé.', 'Restaurez votre dernière sauvegarde dans Réglages.'], 'Compris', () => {});
 // ---------- Application installée : hors ligne + stockage persistant ----------
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   window.addEventListener('load', () => { navigator.serviceWorker.register('sw.js').catch(() => {}); });
